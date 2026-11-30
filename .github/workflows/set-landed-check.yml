@@ -1,8 +1,8 @@
 name: Set Landed Check
 
-# Sets the card of each issue a pull request closes to Landed on every project the card is on, when the pull request is merged into a landing branch (`landed/<name>`) (NXD-Solutions/dna#2004).
+# Settles each issue a pull request closes when it is merged into a feature branch, a bug branch or a landing branch (`landed/<name>`) (NXD-Solutions/dna#2004, #2260): a Task, a Bug or a sub-Feature is closed and set Done on every project its card is on; a top-level Feature is set Landed.
 # The logic is `scripts/set-landed.mjs` (tested in `verification/set-landed.test.mjs`); the caller is `distributed/set-landed.yml`, copied byte for byte into every repo with a landing branch.
-# No project is named: a card on a project with no Landed status (Critical, Priority) is left as it is, and the run says so.
+# No project is named: a card on a project with no such status (Critical, Priority) is left as it is, and the run says so.
 # The token that writes the organisation's projects is a secret the caller passes: PROJECTS_PAT, else the existing ADD_TO_PROJECT_PAT. Which, and where it is placed, is the principal's
 # decision (NXD-Solutions/dna#2004); a run with neither fails and says so.
 on:
@@ -13,9 +13,10 @@ on:
         type: string
         default: main
 
-# The job reads the pull request's event; the only write is the project card, made with the token, so the workflow's own token needs no more than a read.
+# The card is written with the organisation secret; an issue is closed with the workflow's own token, which is scoped to the repository the pull request is in, so no issue of another repository can be closed.
 permissions:
   contents: read
+  issues: write
 
 env:
   GH_TELEMETRY: "false"
@@ -42,9 +43,10 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Move the cards to Landed
+      - name: Close the issues and move the cards
         env:
           GH_TOKEN: ${{ secrets.PROJECTS_PAT || secrets.ADD_TO_PROJECT_PAT }}
+          CLOSE_TOKEN: ${{ github.token }}
           PR_MERGED: ${{ github.event.pull_request.merged }}
           PR_BASE: ${{ github.event.pull_request.base.ref }}
           # The body goes through the environment, never into the command line: it is text anyone with write access to the pull request can set.
