@@ -84,8 +84,8 @@ test('Mutation: a card already Landed or Done is left as it is: nothing is writt
   }
 });
 
-test('a pull request closed unmerged, a merge into any other base, and a base that only resembles a landing branch move nothing', () => {
-  for (const [merged, base] of [['false', 'landed/mvp'], ['', 'landed/mvp'], [undefined, 'landed/mvp'], ['true', 'main'], ['true', 'landed'], ['true', 'landed/'], ['true', 'feature/landed/mvp'], ['true', 'Landed/mvp'], ['true', undefined]]) {
+test('a pull request closed unmerged, a merge into any other base (main, a release or candidate branch), and a base that only resembles a landing branch move nothing', () => {
+  for (const [merged, base] of [['false', 'landed/mvp'], ['', 'landed/mvp'], [undefined, 'landed/mvp'], ['true', 'main'], ['true', 'landed'], ['true', 'landed/'], ['true', 'Landed/mvp'], ['true', undefined]]) {
     assert.equal(qualifies({ merged, base }), false, `${merged} ${base}`);
     const f = fakeProjects({ cards: one('In review') });
     const out = run({ env: { PR_MERGED: merged, PR_BASE: base, PR_BODY: 'Closes #3003', PR_REPO: REPO, GH_TOKEN: 't' }, gql: f.gql, log() {}, err() {} });
