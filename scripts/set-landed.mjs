@@ -1,6 +1,6 @@
 // A pull request merged into a feature branch (`feature/…`, `bug/…`) or a landing branch (`landed/<name>`) settles each issue it closes, in its own repository (NXD-Solutions/dna#2004, #2260):
 // a Task, a Bug or a sub-Feature is closed and its card set to Done on every project the card is on; a top-level Feature, or an issue of another kind, is set to Landed and left open.
-// A sub-Feature with a sub-issue still open is left as it is: an open sub-issue keeps its parent open. When a closed issue was the last open one beneath its top-level Feature, that Feature is set to Landed.
+// An issue of any of these kinds with a sub-issue still open is left as it is: an open sub-issue keeps its parent open, whatever the kind of the sub-issue. When a closed issue was the last open one beneath its top-level Feature, that Feature is set to Landed.
 // Only the Status field is written. A card already Done is left as it is, so is a Landed one where Landed is the target, and so is a card on a project with no such option (Critical, Priority).
 // A run is a function of the workflow's environment and an injected gql and close; the gh edge sits at the bottom.
 // Env: GH_TOKEN (writes the organisation's projects), CLOSE_TOKEN (closes issues of this repository), PR_MERGED, PR_BASE, PR_BODY, PR_REPO (owner/repo).
@@ -63,7 +63,7 @@ export function land(refs, gql, log, err, close = () => { throw new Error('no wa
       const kind = kindOf(issue);
       if (kind === 'other') { setCards(issue, ref, STATUS_LANDED, new Set([STATUS_LANDED, STATUS_DONE]), gql, log); continue; }
       const open = (issue.subIssuesSummary?.total ?? 0) - (issue.subIssuesSummary?.completed ?? 0);
-      if (kind === 'sub-feature' && open > 0) { log(`${ref}: ${open} sub-issue(s) beneath it still open: left open and as it is`); continue; }
+      if (open > 0) { log(`${ref}: ${open} sub-issue(s) beneath it still open: left open and as it is`); continue; }
       if (issue.state === 'OPEN') { close(ref); log(`${ref}: closed`); } else log(`${ref}: already closed`);
       setCards(issue, ref, STATUS_DONE, new Set([STATUS_DONE]), gql, log);
       rollUp(issue, ref, gql, log);
@@ -75,11 +75,11 @@ export function land(refs, gql, log, err, close = () => { throw new Error('no wa
   return failed;
 }
 
-// When the issue just closed was the last open one beneath its top-level Feature (in this repository), that Feature is set Landed: the work of every issue beneath it sits on a branch.
+// When the issue just closed was the last open one beneath its top-level Feature (a Feature whose own parent is its Requirement, not a Feature; in this repository), that Feature is set Landed: the work of every issue beneath it sits on a branch.
 function rollUp(issue, ref, gql, log) {
   const parent = issue.parent;
   const repo = ref.split('#')[0];
-  if (!parent || parent.issueType?.name !== 'Feature' || parent.parent || parent.repository?.nameWithOwner?.toLowerCase() !== repo.toLowerCase()) return;
+  if (!parent || parent.issueType?.name !== 'Feature' || parent.parent?.issueType?.name === 'Feature' || parent.repository?.nameWithOwner?.toLowerCase() !== repo.toLowerCase()) return;
   const stillOpen = (parent.subIssues?.nodes ?? []).filter((n) => n.state === 'OPEN' && n.number !== issue.number);
   const parentRef = `${repo}#${parent.number}`;
   if (stillOpen.length) { log(`${parentRef}: ${stillOpen.length} sub-issue(s) still open: not set ${STATUS_LANDED}`); return; }

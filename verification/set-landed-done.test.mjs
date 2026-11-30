@@ -48,10 +48,12 @@ function fakeBoard(issues) {
 const quiet = () => ({ lines: [], errs: [], log(l) { this.lines.push(l); }, err(l) { this.errs.push(l); } });
 const go = (f, refs) => { const o = quiet(); const failed = land(refs, f.gql, (l) => o.log(l), (l) => o.err(l), f.close); return { failed, o }; };
 
+const REQUIREMENT = `${REPO}#99`;
 const FEATURE = `${REPO}#100`;
 const TASK = `${REPO}#101`;
 const board = (extra = {}) => ({
-  [FEATURE]: { type: 'Feature', state: 'OPEN', status: 'In progress' },
+  [REQUIREMENT]: { type: 'Requirement', state: 'OPEN' },
+  [FEATURE]: { type: 'Feature', state: 'OPEN', parent: REQUIREMENT, status: 'In progress' },
   [TASK]: { type: 'Task', state: 'OPEN', parent: FEATURE, status: 'In review' },
   ...extra,
 });
@@ -149,4 +151,26 @@ test('an issue whose kind the board does not return is set Landed and never clos
   go(f, [`${REPO}#5`]);
   assert.equal(f.state[`${REPO}#5`].status, 'Landed');
   assert.deepEqual(f.closed, []);
+});
+
+test('Guarantee 2 (stricter than its wording, the rule is general): a Bug or a Task with any sub-issue open, a Decision Request or a Spike included, is left open and as it is', () => {
+  const f = fakeBoard(board({
+    [`${REPO}#120`]: { type: 'Bug', state: 'OPEN', parent: FEATURE, status: 'In review' },
+    [`${REPO}#121`]: { type: 'Task', state: 'OPEN', parent: `${REPO}#120`, status: 'In progress' },
+    [`${REPO}#122`]: { type: 'Task', state: 'OPEN', parent: FEATURE, status: 'In review' },
+    [`${REPO}#123`]: { type: 'Decision Request', state: 'OPEN', parent: `${REPO}#122`, status: 'Backlog' },
+  }));
+  go(f, [`${REPO}#120`, `${REPO}#122`]);
+  assert.deepEqual(f.closed, []);
+  assert.deepEqual([f.state[`${REPO}#120`].status, f.state[`${REPO}#122`].status], ['In review', 'In review']);
+});
+
+test('the roll-up reads a top-level Feature as one whose parent is its Requirement: it fires there, and never for a Feature beneath a Feature', () => {
+  const f = fakeBoard(board());
+  go(f, [TASK]);
+  assert.equal(f.state[FEATURE].status, 'Landed');
+  const SUB = `${REPO}#130`;
+  const g = fakeBoard(board({ [SUB]: { type: 'Feature', state: 'OPEN', parent: FEATURE, status: 'In progress' }, [`${REPO}#131`]: { type: 'Task', state: 'OPEN', parent: SUB, status: 'In review' } }));
+  go(g, [`${REPO}#131`]);
+  assert.equal(g.state[SUB].status, 'In progress', 'a sub-Feature is closed at its own merge, never rolled up');
 });
