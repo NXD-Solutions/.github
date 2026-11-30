@@ -5,8 +5,7 @@
 // A run is a function of the workflow's environment and an injected gql and close; the gh edge sits at the bottom.
 // Env: CLOSE_TOKEN (the workflow's own token: reads and closes issues of this repository, holds no secret), GH_TOKEN (optional: writes the organisation's projects), PR_MERGED, PR_BASE, PR_BODY, PR_REPO (owner/repo).
 // An organisation's secrets do not reach a private repository on the Free plan (observed on NXD-Solutions/test-board, NXD-Solutions/dna#2260), so a repository may have no project token. Without one the issue is closed
-// and its card left to the project's own "Item closed" automation, and a top-level Feature's Landed to the hub; each skipped card write is a warning and a job-summary line, never a silent pass. A run that closed
-// nothing and wrote nothing for want of the token fails.
+// and its card left to the project's own "Item closed" automation, and a top-level Feature's Landed to the hub; each skipped card write is a warning and a job-summary line, never a silent pass. Only an issue that could not be closed fails the run.
 // GAP: Unplaced: https://github.com/NXD-Solutions/.github/issues/437
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
@@ -64,9 +63,9 @@ function setCards(issue, ref, target, past, gql, log) {
 const fetchIssue = (ref, gql, cards = true) => { const [repo, num] = ref.split('#'); const [owner, name] = repo.split('/'); return gql(issueQuery(cards), { o: owner, r: name, n: Number(num) }).data.repository.issue; };
 
 // Settles each issue. Returns the number of failures; an issue's failure never stops the others. `close(ref)` closes an issue of this repository.
-// `opts.cards` false (no project token): no card is read or written; each card write that is owed instead goes to `opts.warn` and `opts.stats.owed`, and `opts.stats.settled` counts the issues closed or already closed.
+// `opts.cards` false (no project token): no card is read or written; each card write that is owed instead goes to `opts.warn` and `opts.stats.owed`.
 export function land(refs, gql, log, err, close = () => { throw new Error('no way to close an issue was given'); }, opts = {}) {
-  const { cards = true, warn = () => {}, stats = { settled: 0, owed: [] } } = opts;
+  const { cards = true, warn = () => {}, stats = { owed: [] } } = opts;
   const owe = (line) => { stats.owed.push(line); warn(line); };
   let failed = 0;
   for (const ref of refs) {
@@ -81,7 +80,6 @@ export function land(refs, gql, log, err, close = () => { throw new Error('no wa
       const open = (issue.subIssuesSummary?.total ?? 0) - (issue.subIssuesSummary?.completed ?? 0);
       if (open > 0) { log(`${ref}: ${open} sub-issue(s) beneath it still open: left open and as it is`); continue; }
       if (issue.state === 'OPEN') { close(ref); log(`${ref}: closed`); } else log(`${ref}: already closed`);
-      stats.settled++;
       if (cards) setCards(issue, ref, STATUS_DONE, new Set([STATUS_DONE]), gql, log);
       else owe(`${ref}: closed; its card is left to the project's own automation and the hub's sweep: no project token reached this run`);
       rollUp(issue, ref, gql, log, cards, owe);
@@ -107,19 +105,16 @@ function rollUp(issue, ref, gql, log, cards, owe) {
 }
 
 // Returns the exit code. A run that cannot work (no token of any kind) fails visibly and makes no call, never a quiet pass. With only the workflow's own token the issues are closed and the cards owed are warned and summarised;
-// a run that settled no issue and left a card owed fails, since it achieved nothing it was asked for.
 export function run({ env, gql = (q, v) => realGql(q, v, env.GH_TOKEN || env.CLOSE_TOKEN), close = (ref) => realClose(ref, env.CLOSE_TOKEN), log = console.log, err = console.error, warn = (l) => console.log(`::warning title=Card left to the hub or the project::${l}`), summary = (l) => summaryLine(env, l) }) {
   if (!qualifies({ merged: env.PR_MERGED, base: env.PR_BASE })) { log('not a merge into a feature, bug or landing branch: nothing to move'); return 0; }
   const refs = closedIssues(env.PR_BODY, env.PR_REPO);
   if (!refs.length) { log('no issue of this repository named by a closing keyword: nothing to move'); return 0; }
   if (!env.GH_TOKEN && !env.CLOSE_TOKEN) { err("no token was given: neither one that writes the organisation's projects nor the workflow's own"); return 1; }
   const cards = Boolean(env.GH_TOKEN);
-  const stats = { settled: 0, owed: [] };
+  const stats = { owed: [] };
   const failed = land(refs, gql, log, err, close, { cards, warn, stats });
   for (const line of stats.owed) summary(line);
-  if (failed) return 1;
-  if (!cards && stats.settled === 0 && stats.owed.length) { for (const line of stats.owed) err(line); return 1; }
-  return 0;
+  return failed ? 1 : 0;
 }
 
 // A line for the job's summary page, when the runner gives one.

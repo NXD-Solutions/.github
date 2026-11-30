@@ -43,13 +43,15 @@ test('Mutation: a close that fails fails the run, with or without a project toke
   }
 });
 
-test('with no project token, closing nothing and writing nothing is never green: a top-level Feature named alone fails the run and says what is left', () => {
+test('with no project token, a top-level Feature named alone is green, never silent: a warning and a summary line name what is left to the hub', () => {
   const f = fakeBoard(board());
   const { code, o } = go(f, `Closes #100`);
-  assert.equal(code, 1);
+  assert.equal(code, 0);
   assert.deepEqual(f.closed, []);
   assert.deepEqual(f.writes, []);
-  assert.match(o.errs.join('\n'), /#100.*Landed.*moveto: landed/);
+  assert.deepEqual(o.errs, []);
+  assert.match(o.warns.join('\n'), /#100.*Landed.*moveto: landed/);
+  assert.match(o.sum.join('\n'), /#100/);
 });
 
 test('with no project token, the last sub-issue closed leaves its top-level Feature\'s Landed to the hub, named in a warning, and writes nothing', () => {
