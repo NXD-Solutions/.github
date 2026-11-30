@@ -104,7 +104,7 @@ function rollUp(issue, ref, gql, log, cards, owe) {
   setCards(fetchIssue(parentRef, gql), parentRef, STATUS_LANDED, new Set([STATUS_LANDED, STATUS_DONE]), gql, log);
 }
 
-// Returns the exit code. A run that cannot work (no token of any kind) fails visibly and makes no call, never a quiet pass. With only the workflow's own token the issues are closed and the cards owed are warned and summarised;
+// Returns the exit code. A run that cannot work (no token of any kind) fails visibly and makes no call, never a quiet pass. With only the workflow's own token the issues are closed and the cards owed are warned and summarised, and the run is green; only an issue that could not be closed fails it.
 export function run({ env, gql = (q, v) => realGql(q, v, env.GH_TOKEN || env.CLOSE_TOKEN), close = (ref) => realClose(ref, env.CLOSE_TOKEN), log = console.log, err = console.error, warn = (l) => console.log(`::warning title=Card left to the hub or the project::${l}`), summary = (l) => summaryLine(env, l) }) {
   if (!qualifies({ merged: env.PR_MERGED, base: env.PR_BASE })) { log('not a merge into a feature, bug or landing branch: nothing to move'); return 0; }
   const refs = closedIssues(env.PR_BODY, env.PR_REPO);
