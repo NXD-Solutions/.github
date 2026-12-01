@@ -37,11 +37,13 @@ const issueQuery = (cards) => `query($o:String!,$r:String!,$n:Int!){ repository(
 const STATUS = `query($p:ID!){ node(id:$p){ ... on ProjectV2{ field(name:"Status"){ ... on ProjectV2SingleSelectField{ id options{ id name } } } } } }`;
 const SET = `mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){ updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){ projectV2Item{ id } } }`;
 
-// What an issue is, from the board's own types: a Task or a Bug and a sub-Feature (a Feature whose parent is a Feature) are settled Done; anything else, a top-level Feature included, is set Landed.
+// What an issue is, from the board's own types: a Task or a Bug and a Sub-Feature are settled Done; anything else, a Feature included, is set Landed (NXD-Solutions/dna#2281).
 export function kindOf(issue) {
   const type = issue?.issueType?.name;
   if (type === 'Task' || type === 'Bug') return 'leaf';
-  if (type === 'Feature' && issue?.parent?.issueType?.name === 'Feature') return 'sub-feature';
+  // A Sub-Feature by its type; until an older nested Feature is retyped (it changes type when next touched, NXD-Solutions/dna#2263), a Feature under a Feature or a Sub-Feature by its parent edge.
+  if (type === 'Sub-Feature') return 'sub-feature';
+  if (type === 'Feature' && ['Feature', 'Sub-Feature'].includes(issue?.parent?.issueType?.name)) return 'sub-feature';
   return 'other';
 }
 
