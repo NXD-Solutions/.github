@@ -14,8 +14,8 @@ const MARKED = 'NXD-Solutions/with-a-landing-branch';
 const OTHER = 'NXD-Solutions/without';
 const registry = (flag) => ({ 'distribute-caller-workflows': flag, overrides: { [MARKED]: { 'landing-gate': true } } });
 
-test('a marked repository gets the landing-gate caller beside the other caller while the global flag is true', () => {
-  assert.deepEqual(callersFor({ registry: registry(true), repo: MARKED }), ['pr-names-issue.yml', 'landing-gate.yml']);
+test('a marked repository gets the set-landed, landing-gate and landing-admission callers beside the other caller while the global flag is true', () => {
+  assert.deepEqual(callersFor({ registry: registry(true), repo: MARKED }), ['pr-names-issue.yml', 'set-landed.yml', 'landing-gate.yml', 'landing-admission.yml']);
 });
 
 test('a marked repository gets no caller while the global flag is false, since no workflow file can be pushed', () => {
@@ -23,15 +23,15 @@ test('a marked repository gets no caller while the global flag is false, since n
   assert.deepEqual(callersFor({ registry: { overrides: registry(true).overrides }, repo: MARKED }), []);
 });
 
-test('an unmarked repository gets the other caller and never the landing-gate caller (mutation: copied to an unmarked repository)', () => {
-  assert.deepEqual(callersFor({ registry: registry(true), repo: OTHER }), ['pr-names-issue.yml']);
-  assert.deepEqual(callersFor({ registry: { 'distribute-caller-workflows': true }, repo: OTHER }), ['pr-names-issue.yml']);
+test('an unmarked repository gets the other caller and set-landed, and never the landing-gate or landing-admission caller (mutation: copied to an unmarked repository)', () => {
+  assert.deepEqual(callersFor({ registry: registry(true), repo: OTHER }), ['pr-names-issue.yml', 'set-landed.yml']);
+  assert.deepEqual(callersFor({ registry: { 'distribute-caller-workflows': true }, repo: OTHER }), ['pr-names-issue.yml', 'set-landed.yml']);
 });
 
 test('only the value true marks a repository: false, a string or an empty key does not', () => {
   for (const value of [false, 'true', null, 1]) {
     const r = { 'distribute-caller-workflows': true, overrides: { [MARKED]: { 'landing-gate': value } } };
-    assert.deepEqual(callersFor({ registry: r, repo: MARKED }), ['pr-names-issue.yml'], String(value));
+    assert.deepEqual(callersFor({ registry: r, repo: MARKED }), ['pr-names-issue.yml', 'set-landed.yml'], String(value));
   }
 });
 
@@ -52,7 +52,7 @@ test('the command line prints one file name per line, and nothing when none is c
   const dir = mkdtempSync(join(tmpdir(), 'callers-'));
   const file = join(dir, 'registry.json');
   const run = (r, repo) => { writeFileSync(file, JSON.stringify(r)); return execFileSync('node', [new URL('../scripts/caller-workflows.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), '--registry', file, '--repo', repo], { encoding: 'utf8' }); };
-  assert.equal(run(registry(true), MARKED), 'pr-names-issue.yml\nlanding-gate.yml\n');
+  assert.equal(run(registry(true), MARKED), 'pr-names-issue.yml\nset-landed.yml\nlanding-gate.yml\nlanding-admission.yml\n');
   assert.equal(run(registry(false), MARKED), '');
 });
 

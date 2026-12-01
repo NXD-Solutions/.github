@@ -6,57 +6,8 @@ import { qualifies, land, run } from '../scripts/set-landed.mjs';
 // The tests run against a fake of the board that keeps each issue's state, kind and parent, and each card's Status, so a read sees what an earlier write left.
 // That the workflow does the same is the run of the workflow on the scratch repository, owed and recorded on the issue.
 
-const REPO = 'NXD-Solutions/Scratch';
-const OTHER = 'NXD-Solutions/Other';
-const OPT = { landed: 'opt-landed', done: 'opt-done', review: 'opt-review', backlog: 'opt-backlog' };
-const NAME = { 'opt-landed': 'Landed', 'opt-done': 'Done', 'opt-review': 'In review', 'opt-backlog': 'Backlog' };
+import { REPO, OTHER, fakeBoard, quiet, go, REQUIREMENT, FEATURE, TASK, board } from './fake-board.mjs';
 
-// issues: { 'owner/repo#n': { type, state, parent?: 'owner/repo#m', status } }; one card per issue, on project 12.
-function fakeBoard(issues) {
-  const state = structuredClone(issues);
-  const closed = [];
-  const writes = [];
-  const kids = (ref) => Object.entries(state).filter(([, v]) => v.parent === ref).map(([r, v]) => ({ number: Number(r.split('#')[1]), state: v.state }));
-  const view = (ref) => {
-    const i = state[ref];
-    if (!i) return null;
-    const p = i.parent ? state[i.parent] : null;
-    const k = kids(ref);
-    return {
-      number: Number(ref.split('#')[1]),
-      state: i.state,
-      issueType: { name: i.type },
-      parent: p ? { number: Number(i.parent.split('#')[1]), repository: { nameWithOwner: i.parent.split('#')[0] }, issueType: { name: p.type }, parent: p.parent ? { issueType: { name: state[p.parent].type } } : null, subIssues: { nodes: kids(i.parent) } } : null,
-      subIssuesSummary: { total: k.length, completed: k.filter((c) => c.state === 'CLOSED').length },
-      projectItems: { nodes: [{ id: `card:${ref}`, project: { id: 'P12', number: 12 }, status: i.status ? { name: i.status } : null }] },
-    };
-  };
-  const gql = (query, vars) => {
-    if (query.includes('mutation')) {
-      const ref = vars.i.replace('card:', '');
-      writes.push({ ref, to: NAME[vars.o] });
-      state[ref].status = NAME[vars.o];
-      return { data: { updateProjectV2ItemFieldValue: { projectV2Item: { id: vars.i } } } };
-    }
-    if (query.includes('issue(number')) return { data: { repository: { issue: view(`${vars.o}/${vars.r}#${vars.n}`) } } };
-    return { data: { node: { field: { id: 'F12', options: Object.entries(NAME).map(([id, name]) => ({ id, name })) } } } };
-  };
-  const close = (ref) => { closed.push(ref); state[ref].state = 'CLOSED'; };
-  return { gql, close, state, closed, writes };
-}
-
-const quiet = () => ({ lines: [], errs: [], log(l) { this.lines.push(l); }, err(l) { this.errs.push(l); } });
-const go = (f, refs) => { const o = quiet(); const failed = land(refs, f.gql, (l) => o.log(l), (l) => o.err(l), f.close); return { failed, o }; };
-
-const REQUIREMENT = `${REPO}#99`;
-const FEATURE = `${REPO}#100`;
-const TASK = `${REPO}#101`;
-const board = (extra = {}) => ({
-  [REQUIREMENT]: { type: 'Requirement', state: 'OPEN' },
-  [FEATURE]: { type: 'Feature', state: 'OPEN', parent: REQUIREMENT, status: 'In progress' },
-  [TASK]: { type: 'Task', state: 'OPEN', parent: FEATURE, status: 'In review' },
-  ...extra,
-});
 
 test('Guarantee 1: a pull request merged into a feature branch or a landing branch closes the Task it names and sets its card Done, and its top-level Feature reads Landed once its last sub-issue is closed', () => {
   for (const base of ['feature/flow', 'feature/flow-KAN-1', 'bug/nav', 'landed/mvp']) assert.equal(qualifies({ merged: 'true', base }), true, base);

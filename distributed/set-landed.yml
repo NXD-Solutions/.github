@@ -1,8 +1,8 @@
 name: Set Landed
 
 # Meant for every repo that has a landing branch (`landed/<name>`) or feature branches: copied byte for byte from `distributed/` in NXD-Solutions/.github. It is not a workflow of that repo.
-# Never edit it in a subscriber: the next copy overwrites it. What it does is in `set-landed-check.yml` in NXD-Solutions/.github. A repository sets nothing but the token that writes the
-# projects, the organisation secret the principal places.
+# Never edit it in a subscriber: the next copy overwrites it. What it does is in `set-landed-check.yml` in NXD-Solutions/.github. A repository needs no secret: the workflow's own token closes the issue.
+# A secret PROJECTS_PAT or ADD_TO_PROJECT_PAT, where the repository has one, lets the run also write the cards; without it the cards are left to the project's own automation and the hub (NXD-Solutions/dna#2260).
 on:
   pull_request:
     types: [closed]
@@ -13,7 +13,7 @@ on:
 
 jobs:
   set-landed:
-    # The card is written with the organisation secret; an issue of this repository is closed with the workflow's own token, hence the one write grant.
+    # An issue of this repository is closed with the workflow's own token, hence the one write grant; a card is written only with the secret.
     permissions:
       contents: read
       issues: write

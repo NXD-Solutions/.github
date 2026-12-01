@@ -3,10 +3,10 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-// The caller every subscriber receives while the registry's global flag is true.
-export const EVERY_SUBSCRIBER = 'pr-names-issue.yml';
-// The caller only a repository the registry marks `landing-gate: true` receives, because only a repository with a landing branch has use for it.
-export const MARKED_ONLY = [{ key: 'landing-gate', file: 'landing-gate.yml' }];
+// The callers every subscriber receives while the registry's global flag is true: the PR names its issue, and the merged work is settled (`set-landed.yml`: every Feature has a branch, so every repository has use for it; NXD-Solutions/dna#2260).
+export const EVERY_SUBSCRIBER = ['pr-names-issue.yml', 'set-landed.yml'];
+// The callers only a repository the registry marks `landing-gate: true` receives, because only a repository with a landing branch has use for them: the full test's gate and the admission of a pull request into the landing branch.
+export const MARKED_ONLY = [{ key: 'landing-gate', file: 'landing-gate.yml' }, { key: 'landing-gate', file: 'landing-admission.yml' }];
 
 // Returns the file names (under `distributed/`) the repository receives, in a fixed order.
 // Nothing is copied while `distribute-caller-workflows` is not true, marked or not: a push of a workflow file needs the `workflow` scope on REPOS_PAT,
@@ -14,7 +14,7 @@ export const MARKED_ONLY = [{ key: 'landing-gate', file: 'landing-gate.yml' }];
 export function callersFor({ registry, repo }) {
   if (registry?.['distribute-caller-workflows'] !== true) return [];
   const override = registry.overrides?.[repo] ?? {};
-  return [EVERY_SUBSCRIBER, ...MARKED_ONLY.filter(({ key }) => override[key] === true).map(({ file }) => file)];
+  return [...EVERY_SUBSCRIBER, ...MARKED_ONLY.filter(({ key }) => override[key] === true).map(({ file }) => file)];
 }
 
 function main(argv) {
