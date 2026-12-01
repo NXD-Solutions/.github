@@ -98,7 +98,7 @@ export function land(refs, gql, log, err, close = () => { throw new Error('no wa
 function rollUp(issue, ref, gql, log, cards, owe) {
   const parent = issue.parent;
   const repo = ref.split('#')[0];
-  if (!parent || parent.issueType?.name !== 'Feature' || parent.parent?.issueType?.name === 'Feature' || parent.repository?.nameWithOwner?.toLowerCase() !== repo.toLowerCase()) return;
+  if (!parent || parent.issueType?.name !== 'Feature' || kindOf(parent) !== 'other' || parent.repository?.nameWithOwner?.toLowerCase() !== repo.toLowerCase()) return;
   const stillOpen = (parent.subIssues?.nodes ?? []).filter((n) => n.state === 'OPEN' && n.number !== issue.number);
   const parentRef = `${repo}#${parent.number}`;
   if (stillOpen.length) { log(`${parentRef}: ${stillOpen.length} sub-issue(s) still open: not set ${STATUS_LANDED}`); return; }

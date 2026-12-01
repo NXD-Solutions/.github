@@ -69,3 +69,17 @@ test('Guarantee: an issue that cannot be found or is on no project does not stop
   assert.equal(bare.state[TASK].state, 'CLOSED');
   void REQUIREMENT;
 });
+
+test('F1: a Task under an older nested Feature (still typed Feature) under a Sub-Feature rolls nothing up: only a Feature under a Requirement is rolled to Landed', () => {
+  const MID = `${REPO}#112`;
+  const T = `${REPO}#113`;
+  const f = fakeBoard(board({
+    ...sub({ status: 'In progress' }),
+    [MID]: { type: 'Feature', state: 'OPEN', parent: SUB, status: 'In progress' },
+    [T]: { type: 'Task', state: 'OPEN', parent: MID, status: 'In review' },
+  }));
+  go(f, [T]);
+  assert.equal(f.state[T].status, 'Done');
+  assert.equal(f.state[MID].status, 'In progress', 'an old-typed Feature under a Sub-Feature is a Sub-Feature by position: not rolled up');
+  assert.equal(f.state[FEATURE].status, 'In progress');
+});
