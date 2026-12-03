@@ -69,6 +69,7 @@ overrides:
       - security
       - ai-prompting
       - runtime-operations
+      - framework
     consumes:
       - enterprise-architecture
       - information
