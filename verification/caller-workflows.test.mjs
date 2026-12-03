@@ -6,6 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { callersFor } from '../scripts/caller-workflows.mjs';
 
+// Every decision below is made for a run that observed the token able to push a workflow file (dna#2390); the other observations are token-workflow-scope.test.mjs's.
+const callers = (args) => callersFor({ workflowScope: 'present', ...args });
+
 // The promise (NXD-Solutions/.github#422), one test per guarantee. The sync copies distributed/landing-gate.yml only to a repository the registry marks
 // `landing-gate: true`, only while the global distribute-caller-workflows is true, in the same pull request as the other caller. That the workflow copies what
 // these decide is the single-repo run on the scratch repository, recorded on the issue.
@@ -15,43 +18,43 @@ const OTHER = 'NXD-Solutions/without';
 const registry = (flag) => ({ 'distribute-caller-workflows': flag, overrides: { [MARKED]: { 'landing-gate': true } } });
 
 test('a marked repository gets the set-landed, landing-gate and landing-admission callers beside the other caller while the global flag is true', () => {
-  assert.deepEqual(callersFor({ registry: registry(true), repo: MARKED }), ['pr-names-issue.yml', 'set-landed.yml', 'landing-gate.yml', 'landing-admission.yml']);
+  assert.deepEqual(callers({ registry: registry(true), repo: MARKED }), ['pr-names-issue.yml', 'set-landed.yml', 'landing-gate.yml', 'landing-admission.yml']);
 });
 
 test('a marked repository gets no caller while the global flag is false, since no workflow file can be pushed', () => {
-  assert.deepEqual(callersFor({ registry: registry(false), repo: MARKED }), []);
-  assert.deepEqual(callersFor({ registry: { overrides: registry(true).overrides }, repo: MARKED }), []);
+  assert.deepEqual(callers({ registry: registry(false), repo: MARKED }), []);
+  assert.deepEqual(callers({ registry: { overrides: registry(true).overrides }, repo: MARKED }), []);
 });
 
 test('an unmarked repository gets the other caller and set-landed, and never the landing-gate or landing-admission caller (mutation: copied to an unmarked repository)', () => {
-  assert.deepEqual(callersFor({ registry: registry(true), repo: OTHER }), ['pr-names-issue.yml', 'set-landed.yml']);
-  assert.deepEqual(callersFor({ registry: { 'distribute-caller-workflows': true }, repo: OTHER }), ['pr-names-issue.yml', 'set-landed.yml']);
+  assert.deepEqual(callers({ registry: registry(true), repo: OTHER }), ['pr-names-issue.yml', 'set-landed.yml']);
+  assert.deepEqual(callers({ registry: { 'distribute-caller-workflows': true }, repo: OTHER }), ['pr-names-issue.yml', 'set-landed.yml']);
 });
 
 test('only the value true marks a repository: false, a string or an empty key does not', () => {
   for (const value of [false, 'true', null, 1]) {
     const r = { 'distribute-caller-workflows': true, overrides: { [MARKED]: { 'landing-gate': value } } };
-    assert.deepEqual(callersFor({ registry: r, repo: MARKED }), ['pr-names-issue.yml', 'set-landed.yml'], String(value));
+    assert.deepEqual(callers({ registry: r, repo: MARKED }), ['pr-names-issue.yml', 'set-landed.yml'], String(value));
   }
 });
 
 test('the global flag counts only as the boolean true, as the YAML flag reads', () => {
-  for (const flag of ['true', 1, 'yes']) assert.deepEqual(callersFor({ registry: registry(flag), repo: MARKED }), []);
+  for (const flag of ['true', 1, 'yes']) assert.deepEqual(callers({ registry: registry(flag), repo: MARKED }), []);
 });
 
 test('a second run with the same registry decides the same, so a file already copied leaves no change to open a pull request for', () => {
-  assert.deepEqual(callersFor({ registry: registry(true), repo: MARKED }), callersFor({ registry: registry(true), repo: MARKED }));
+  assert.deepEqual(callers({ registry: registry(true), repo: MARKED }), callers({ registry: registry(true), repo: MARKED }));
 });
 
 test('every file the script names exists in distributed/, and the landing-gate caller is that file byte for byte as the check names it', () => {
-  for (const f of callersFor({ registry: registry(true), repo: MARKED })) assert.ok(existsSync(new URL(`../distributed/${f}`, import.meta.url)), f);
+  for (const f of callers({ registry: registry(true), repo: MARKED })) assert.ok(existsSync(new URL(`../distributed/${f}`, import.meta.url)), f);
   assert.match(readFileSync(new URL('../distributed/landing-gate.yml', import.meta.url), 'utf8'), /landing-gate-check\.yml@main/);
 });
 
 test('the command line prints one file name per line, and nothing when none is copied', () => {
   const dir = mkdtempSync(join(tmpdir(), 'callers-'));
   const file = join(dir, 'registry.json');
-  const run = (r, repo) => { writeFileSync(file, JSON.stringify(r)); return execFileSync('node', [new URL('../scripts/caller-workflows.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), '--registry', file, '--repo', repo], { encoding: 'utf8' }); };
+  const run = (r, repo) => { writeFileSync(file, JSON.stringify(r)); return execFileSync('node', [new URL('../scripts/caller-workflows.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), '--registry', file, '--workflow-scope', 'present', '--repo', repo], { encoding: 'utf8' }); };
   assert.equal(run(registry(true), MARKED), 'pr-names-issue.yml\nset-landed.yml\nlanding-gate.yml\nlanding-admission.yml\n');
   assert.equal(run(registry(false), MARKED), '');
 });
