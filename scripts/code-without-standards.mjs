@@ -86,6 +86,7 @@ export function reportBody({ repo, example, truncated }) {
 /**
  * What to do about the open reports. `openReports` maps a repo to its open issue number.
  * A named repo with no open report gets one; a repo that is no longer named has its report closed, with the reason.
+ * A repo that could not be read keeps whatever report it has: nothing is known about it (dna#2352).
  */
 export function plan({ decisions, openReports }) {
   const actions = [];
@@ -93,7 +94,7 @@ export function plan({ decisions, openReports }) {
     const open = openReports[d.repo];
     if (d.status === 'named') {
       if (open === undefined) actions.push({ type: 'open', repo: d.repo, title: reportTitle(d.repo), body: reportBody(d) });
-    } else if (open !== undefined) {
+    } else if (open !== undefined && d.status !== 'unreadable') {
       actions.push({ type: 'close', repo: d.repo, number: open, comment: closeComment(d) });
     }
   }

@@ -330,3 +330,9 @@ test('G3: the run finishes green whatever the report found, names the unreadable
   const workflow = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '.github', 'workflows', 'distribute-claude-config.yml'), 'utf8');
   assert.equal(/needs:\s*\[?[^\n]*code-without-standards/.test(workflow), false, 'no job may wait on the report');
 });
+
+test('G2 (b1): an unreadable repo keeps its open report: nothing is closed or opened for it, since nothing about it is known', () => {
+  const decisions = [{ repo: 'o/gone', status: 'unreadable', reason: 'gh api failed' }];
+  assert.deepEqual(plan({ decisions, openReports: { 'o/gone': 7 } }), []);
+  assert.deepEqual(plan({ decisions, openReports: {} }), []);
+});
