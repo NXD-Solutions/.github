@@ -43,7 +43,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # The two steps that observe the token may fail without failing the run: `load-subscribers` and the sync need this job, so a failure here must never skip every subscriber's sync
+      # (NXD-Solutions/dna#2390). An output that was not written reads as not `present`, and no caller workflow is copied.
       - uses: actions/setup-node@v5
+        continue-on-error: true
         with:
           node-version: '24'
 
@@ -52,6 +55,7 @@ jobs:
       # unless it reads `present`, so a token that cannot push one withholds the callers and no sync fails on a refused push.
       - name: Observe whether the token can push a workflow file
         id: token
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.REPOS_PAT }}
         run: node scripts/token-workflow-scope.mjs

@@ -60,3 +60,10 @@ test('Guarantee 2, Mutation: the scope step cannot fail the run: its script exit
   const script = readFileSync(new URL('../scripts/token-workflow-scope.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(script, /process\.exit|exitCode/);
 });
+
+test('Guarantee 2: the steps that observe the token may fail without failing the first job, which every sync needs', () => {
+  const first = workflow.slice(workflow.indexOf('  preflight:'), workflow.indexOf('  load-subscribers:'));
+  assert.match(first, /actions\/setup-node@v5\n\s+continue-on-error: true/);
+  assert.match(first, /id: token\n\s+continue-on-error: true/);
+  assert.match(workflow, /load-subscribers:\n\s+needs: preflight/, 'the sync reaches the first job through load-subscribers as well');
+});
