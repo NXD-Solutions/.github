@@ -114,13 +114,16 @@ export function evaluateCandidate({ statuses = [], comparison, checkRuns, draft,
   fail(CONDITIONS.gate, gate?.state === 'success' ? null : gate ? `landing-gate is ${gate.state} on its head, not success` : 'no landing-gate status on its head: the full test was not run on this commit');
   fail(CONDITIONS.ahead, ['ahead', 'identical'].includes(comparison) ? null : `its head does not contain ${defaultBranch} (the compare says ${comparison ?? 'nothing'})`);
   fail(CONDITIONS.removed, keptError !== null ? `which files ${defaultBranch} removed could not be read (${keptError}), and a candidate is never admitted on a read that failed`
-    : kept.length === 0 ? null : `it holds ${kept.join(', ')}, which ${defaultBranch} removed after its landing branch was created: restore ${kept.length === 1 ? 'it' : 'each'} on ${defaultBranch} first, or take ${kept.length === 1 ? 'it' : 'each'} out of the landing branch`);
+    : kept.length === 0 ? null : `it holds ${kept.join(', ')}, which ${defaultBranch} removed after its landing branch was created: restore ${kept.length === 1 ? 'it' : 'each'} on ${defaultBranch} first, by a pull request into ${defaultBranch} that adds ${kept.length === 1 ? 'it' : 'each'} (a file brought back on purpose goes through ${defaultBranch}), or take ${kept.length === 1 ? 'it' : 'each'} out of the landing branch`);
   fail(CONDITIONS.clean, cleanFailure({ draft, mergeState, mergeable, checkRuns, statuses }));
   return { admitted: failures.length === 0, failures };
 }
 
 // The files a candidate holds that the default branch removed since its landing branch was created: the paths `main` removed (or renamed away) between the commit the landing branch started from
 // and the default branch's head, which the candidate's tree adds back against the default branch. A pure set intersection, sorted; the two lists are the reads below.
+// GitHub's documented cap on the files a compare lists, with pagination.
+export const FILES_CAP = 3000;
+
 export const keptRemoved = ({ removed = [], added = [] }) => {
   const addedSet = new Set(added);
   return [...new Set(removed)].filter((path) => addedSet.has(path)).sort();
@@ -174,8 +177,13 @@ export function ghReaders({ repo, number, gh = ghExec, sleep = (ms) => new Promi
       const base = encodeURIComponent(baseRef);
       const start = gh(['api', `repos/${repo}/compare/${base}...${headSha}?per_page=1`, '--jq', '.commits[0].parents[0].sha // ""']);
       if (!start) return [];
-      const removed = lines(gh(['api', '--paginate', `repos/${repo}/compare/${start}...${base}?per_page=100`, '--jq', '.files[] | select(.status == "removed" or .status == "renamed") | (if .status == "removed" then .filename else .previous_filename end) | {path: .} | tojson'])).map((l) => l.path);
-      const added = lines(gh(['api', '--paginate', `repos/${repo}/compare/${base}...${headSha}?per_page=100`, '--jq', '.files[] | select(.status == "added") | {path: .filename} | tojson'])).map((l) => l.path);
+      const files = (url) => lines(gh(['api', '--paginate', url, '--jq', '.files[] | {s: .status, f: .filename, p: .previous_filename} | tojson']));
+      const sinceStart = files(`repos/${repo}/compare/${start}...${base}?per_page=100`);
+      const againstBase = files(`repos/${repo}/compare/${base}...${headSha}?per_page=100`);
+      // GitHub lists at most FILES_CAP files of a compare; a list at the cap may be cut, and "no file came back" is then not observed: the read fails, and the candidate is returned.
+      if (sinceStart.length >= FILES_CAP || againstBase.length >= FILES_CAP) throw new Error(`a compare lists ${FILES_CAP} files, GitHub's cap, so it may be cut`);
+      const removed = sinceStart.filter((f) => f.s === 'removed' || f.s === 'renamed').map((f) => (f.s === 'removed' ? f.f : f.p));
+      const added = againstBase.filter((f) => f.s === 'added').map((f) => f.f);
       return keptRemoved({ removed, added });
     },
     compare: (baseRef, headSha) => gh(['api', `repos/${repo}/compare/${encodeURIComponent(baseRef)}...${headSha}`, '--jq', '.status']),

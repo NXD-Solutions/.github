@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CONDITIONS, evaluateCandidate, keptRemoved, ghReaders, run } from '../scripts/landing-admission.mjs';
+import { CONDITIONS, FILES_CAP, evaluateCandidate, keptRemoved, ghReaders, run } from '../scripts/landing-admission.mjs';
 
 // The promise (NXD-Solutions/dna#2378): a candidate's pull request is refused admission when its tree holds a file the default branch removed after the landing branch was created,
 // and the refusal names each such file. The landing branch's start is the commit of the default branch it was created from, read as the first parent of the oldest commit the candidate carries
@@ -16,7 +16,8 @@ test('Guarantee: a candidate holding a file the default branch removed is refuse
   assert.equal(r.admitted, false);
   assert.deepEqual(r.failures.map((f) => f.condition), [CONDITIONS.removed]);
   assert.match(r.failures[0].detail, /x\.md, docs\/y\.md/);
-  assert.match(r.failures[0].detail, /restore each on main first, or take each out of the landing branch/);
+  assert.match(r.failures[0].detail, /restore each on main first, by a pull request into main that adds each/);
+  assert.match(r.failures[0].detail, /take each out of the landing branch/);
 });
 
 test('Guarantee: once the default branch restores the file, nothing is kept and the candidate is admitted', () => {
@@ -42,8 +43,8 @@ const ghFor = ({ start = START, removed = [], added = [] }) => (args) => {
   const url = args.find((a) => a.startsWith('repos/')) ?? '';
   const jq = args[args.indexOf('--jq') + 1] ?? '';
   if (url.includes(`compare/main...${HEAD}`) && jq.includes('parents[0]')) return start;
-  if (url.includes(`compare/${START}...main`)) return removed.map((p) => JSON.stringify({ path: p })).join('\n');
-  if (url.includes(`compare/main...${HEAD}`)) return added.map((p) => JSON.stringify({ path: p })).join('\n');
+  if (url.includes(`compare/${START}...main`)) return removed.map((p) => JSON.stringify(typeof p === 'string' ? { s: 'removed', f: p } : p)).join('\n');
+  if (url.includes(`compare/main...${HEAD}`)) return added.map((p) => JSON.stringify({ s: 'added', f: p })).join('\n');
   throw new Error(`unexpected read: ${args.join(' ')}`);
 };
 
@@ -76,4 +77,16 @@ test('a run whose read of the removed files throws returns the candidate and say
   const r = await run({ gh: () => '', repo: 'o/r', number: 9, readers: readersFor(async () => { throw new Error('HTTP 502'); }) });
   assert.equal(r.admitted, false);
   assert.ok(r.failures.some((f) => /HTTP 502/.test(f.detail)));
+});
+
+test('a renamed-away file counts as removed, and a file the landing branch only modifies is not one the candidate adds back', async () => {
+  const gh = ghFor({ removed: [{ s: 'renamed', f: 'new-name.md', p: 'old-name.md' }, { s: 'modified', f: 'm.md' }], added: ['old-name.md'] });
+  assert.deepEqual(await ghReaders({ repo: 'o/r', number: 1, gh }).keptRemoved({ baseRef: 'main', headSha: HEAD }), ['old-name.md']);
+});
+
+test('Mutation: a compare that lists the GitHub cap of files may be cut, so the read fails and the candidate is returned, never admitted', async () => {
+  const many = Array.from({ length: FILES_CAP }, (_, i) => `f${i}.md`);
+  await assert.rejects(ghReaders({ repo: 'o/r', number: 1, gh: ghFor({ removed: many, added: ['x.md'] }) }).keptRemoved({ baseRef: 'main', headSha: HEAD }), /GitHub's cap/);
+  const r = await run({ gh: () => '', repo: 'o/r', number: 9, readers: readersFor(async () => { throw new Error(`a compare lists ${FILES_CAP} files, GitHub's cap, so it may be cut`); }) });
+  assert.equal(r.admitted, false);
 });
