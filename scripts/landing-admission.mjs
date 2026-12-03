@@ -23,6 +23,8 @@ export const CONDITIONS = Object.freeze({
   // A candidate's pull request into the default branch (`candidate/**` head): the tested commit, and main contained in it.
   gate: 'its head carries the full test\'s landing-gate success',
   ahead: 'main is an ancestor of its head',
+  // NXD-Solutions/dna#2378: a file the default branch removed after the landing branch was created stays removed.
+  removed: 'it brings back no file the default branch removed after its landing branch was created',
 });
 
 // Which sort of pull request this is: one into a landing branch, a candidate's into the default branch, or neither (then this job does nothing and sets nothing).
@@ -105,15 +107,27 @@ export function evaluate({ linkedIssues, requiredChecks, checkRuns, statuses = [
 // A candidate is admitted when its head carries the full test's `landing-gate` success (the tested commit), the default branch is an ancestor of it (the compare says `ahead` or
 // `identical`), and it is not a draft and is clean. It needs no approval at its head (it is reviewed through the reviews of what it carries) and is asked for no issue and no required
 // checks: the first is the existing check every pull request has, the second reaches it through `clean`.
-export function evaluateCandidate({ statuses = [], comparison, checkRuns, draft, mergeState, mergeable = true, defaultBranch = 'main' }) {
+export function evaluateCandidate({ statuses = [], comparison, checkRuns, draft, mergeState, mergeable = true, defaultBranch = 'main', kept = [], keptError = null }) {
   const failures = [];
   const fail = (condition, detail) => detail && failures.push({ condition, detail });
   const gate = (statuses ?? []).find((s) => s.context === 'landing-gate');
   fail(CONDITIONS.gate, gate?.state === 'success' ? null : gate ? `landing-gate is ${gate.state} on its head, not success` : 'no landing-gate status on its head: the full test was not run on this commit');
   fail(CONDITIONS.ahead, ['ahead', 'identical'].includes(comparison) ? null : `its head does not contain ${defaultBranch} (the compare says ${comparison ?? 'nothing'})`);
+  fail(CONDITIONS.removed, keptError !== null ? `which files ${defaultBranch} removed could not be read (${keptError}), and a candidate is never admitted on a read that failed`
+    : kept.length === 0 ? null : `it holds ${kept.join(', ')}, which ${defaultBranch} removed after its landing branch was created: restore ${kept.length === 1 ? 'it' : 'each'} on ${defaultBranch} first, by a pull request into ${defaultBranch} that adds ${kept.length === 1 ? 'it' : 'each'} (a file brought back on purpose goes through ${defaultBranch}), or take ${kept.length === 1 ? 'it' : 'each'} out of the landing branch`);
   fail(CONDITIONS.clean, cleanFailure({ draft, mergeState, mergeable, checkRuns, statuses }));
   return { admitted: failures.length === 0, failures };
 }
+
+// The files a candidate holds that the default branch removed since its landing branch was created: the paths `main` removed (or renamed away) between the commit the landing branch started from
+// and the default branch's head, which the candidate's tree adds back against the default branch. A pure set intersection, sorted; the two lists are the reads below.
+// GitHub's documented cap on the files a compare lists, with pagination.
+export const FILES_CAP = 3000;
+
+export const keptRemoved = ({ removed = [], added = [] }) => {
+  const addedSet = new Set(added);
+  return [...new Set(removed)].filter((path) => addedSet.has(path)).sort();
+};
 
 const cut = (text) => (text.length <= DESCRIPTION_MAX ? text : `${text.slice(0, DESCRIPTION_MAX - 1)}…`);
 
@@ -157,6 +171,21 @@ export function ghReaders({ repo, number, gh = ghExec, sleep = (ms) => new Promi
     comments: () => lines(gh(['api', '--paginate', `repos/${repo}/issues/${number}/comments`, '--jq', '.[]|{id,body}|tojson'])),
     checkRuns: (sha) => lines(gh(['api', '--paginate', `repos/${repo}/commits/${sha}/check-runs`, '--jq', '.check_runs[]|{name,status,conclusion}|tojson'])),
     statuses: (sha) => lines(gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status`, '--jq', '.statuses[]|{context,state}|tojson'])),
+    // The commit of the default branch the landing branch started from is the first parent of the oldest commit the candidate carries that the default branch lacks, read from the compare, which
+    // lists them oldest first and still does after a take-in of the default branch (the merge-base then is its head, which is why it is not used). A candidate carrying nothing has nothing to bring back.
+    async keptRemoved({ baseRef, headSha }) {
+      const base = encodeURIComponent(baseRef);
+      const start = gh(['api', `repos/${repo}/compare/${base}...${headSha}?per_page=1`, '--jq', '.commits[0].parents[0].sha // ""']);
+      if (!start) return [];
+      const files = (url) => lines(gh(['api', '--paginate', url, '--jq', '.files[] | {s: .status, f: .filename, p: .previous_filename} | tojson']));
+      const sinceStart = files(`repos/${repo}/compare/${start}...${base}?per_page=100`);
+      const againstBase = files(`repos/${repo}/compare/${base}...${headSha}?per_page=100`);
+      // GitHub lists at most FILES_CAP files of a compare; a list at the cap may be cut, and "no file came back" is then not observed: the read fails, and the candidate is returned.
+      if (sinceStart.length >= FILES_CAP || againstBase.length >= FILES_CAP) throw new Error(`a compare lists ${FILES_CAP} files, GitHub's cap, so it may be cut`);
+      const removed = sinceStart.filter((f) => f.s === 'removed' || f.s === 'renamed').map((f) => (f.s === 'removed' ? f.f : f.p));
+      const added = againstBase.filter((f) => f.s === 'added').map((f) => f.f);
+      return keptRemoved({ removed, added });
+    },
     compare: (baseRef, headSha) => gh(['api', `repos/${repo}/compare/${encodeURIComponent(baseRef)}...${headSha}`, '--jq', '.status']),
     async linked({ headRef }) {
       const direct = readLinked({ repo, number }, gh);
@@ -174,8 +203,13 @@ export async function run({ repo, number, requiredChecks, defaultBranch = 'main'
   const [notes, comments, checkRuns, statuses, linkedIssues] = await Promise.all([
     readers.notes(), readers.comments(), readers.checkRuns(pull.headSha), readers.statuses(pull.headSha), kind === 'landing' ? readers.linked({ headRef: pull.headRef }) : [],
   ]);
+  let kept = []; let keptError = null;
+  if (kind === 'candidate') {
+    // A read that fails is a refusal, never an admission: "no file came back" was not observed.
+    try { kept = await readers.keptRemoved({ baseRef: pull.baseRef, headSha: pull.headSha }); } catch (e) { keptError = e instanceof Error ? e.message : String(e); }
+  }
   const result = kind === 'candidate'
-    ? evaluateCandidate({ statuses, comparison: await readers.compare(pull.baseRef, pull.headSha), checkRuns, draft: pull.draft, mergeState: pull.mergeState, mergeable: pull.mergeable, defaultBranch })
+    ? evaluateCandidate({ statuses, comparison: await readers.compare(pull.baseRef, pull.headSha), checkRuns, draft: pull.draft, mergeState: pull.mergeState, mergeable: pull.mergeable, defaultBranch, kept, keptError })
     : evaluate({ linkedIssues, requiredChecks, checkRuns, statuses, notes, prBody: pull.body, headSha: pull.headSha, draft: pull.draft, mergeState: pull.mergeState, mergeable: pull.mergeable });
   const { state, description } = statusFor(result, { sha: pull.headSha });
   gh(['api', '-X', 'POST', `repos/${repo}/statuses/${pull.headSha}`, '-f', `state=${state}`, '-f', `context=${CONTEXT}`, '-f', `description=${description}`, '-f', `target_url=https://github.com/${repo}/pull/${number}`]);
