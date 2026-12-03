@@ -61,7 +61,7 @@ test('Mutation: each of the three conditions alone decides a candidate: dropping
 
 const readersFor = ({ baseRef, headRef, comparison = 'ahead', statuses = MEETS.statuses }) => ({
   pull: () => ({ headSha: HEAD, baseRef, headRef, draft: false, mergeState: 'clean', mergeable: true, body: '**From session:** framework' }),
-  notes: () => [], comments: () => [], checkRuns: () => [], statuses: () => statuses, compare: () => comparison, linked: async () => assert.fail('a candidate asks for no issue'),
+  notes: () => [], comments: () => [], checkRuns: () => [], statuses: () => statuses, compare: () => comparison, keptRemoved: () => [], linked: async () => assert.fail('a candidate asks for no issue'),
 });
 
 test('a run on a candidate\'s pull request sets one status on its head: success when admitted, and it asks for no approval, no issue and no required checks', async () => {
