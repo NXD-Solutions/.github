@@ -456,6 +456,7 @@ jobs:
         env:
           REPO: ${{ matrix.repo }}
           WORKFLOW_SCOPE: ${{ needs.preflight.outputs.workflow-scope }}
+        # GAP: Unplaced: https://github.com/NXD-Solutions/.github/issues/447
         run: |
           # Each check is a reusable workflow here; a repo needs a caller to run it, and org-wide
           # rulesets are not available on this plan. So the callers travel with the sync PR (.github#394, #422).
