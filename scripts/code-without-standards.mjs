@@ -143,10 +143,14 @@ export function apply(actions, { gh, issuesRepo, assignee }) {
 
 // ---- the gh edges ----------------------------------------------------------------------------------------------
 
+const MAX_GH_OUTPUT = 256 * 1024 * 1024;
+
 export function ghRunner(env = process.env) {
   return (args) => {
-    const r = spawnSync('gh', args, { encoding: 'utf8', env });
-    if (r.status !== 0) throw new Error(`gh ${args.slice(0, 3).join(' ')} failed: ${r.stderr.trim()}`);
+    // Node's default output limit is 1 MiB; a large repo's tree is bigger, and the call then fails with no stderr (dna#2352).
+    const r = spawnSync('gh', args, { encoding: 'utf8', env, maxBuffer: MAX_GH_OUTPUT });
+    if (r.error) throw new Error(`gh ${args.slice(0, 3).join(' ')} failed: ${r.error.message}`);
+    if (r.status !== 0) throw new Error(`gh ${args.slice(0, 3).join(' ')} failed: ${(r.stderr ?? '').trim() || `exit ${r.status}`}`);
     return r.stdout;
   };
 }
@@ -184,14 +188,23 @@ export function listOpenReports(gh, issuesRepo) {
 export function run({ gh, owner, issuesRepo, assignee, registry, dryRun }) {
   const overrides = registry.overrides ?? {};
   const decisions = listRepos(gh, owner).map((repo) => {
-    const { paths, truncated } = readTree(gh, repo);
-    return decide({ repo, paths, truncated, override: overrides[repo] });
+    // One repo that cannot be read is named with its reason, and the next is still decided (dna#2352).
+    let tree;
+    try { tree = readTree(gh, repo); } catch (e) { return { repo, status: 'unreadable', reason: e.message }; }
+    return decide({ repo, paths: tree.paths, truncated: tree.truncated, override: overrides[repo] });
   });
   const actions = plan({ decisions, openReports: listOpenReports(gh, issuesRepo) });
   const done = dryRun
     ? actions.map((a) => `would ${a.type} ${a.repo}`)
     : apply(actions, { gh, issuesRepo, assignee });
   return { decisions, actions, done };
+}
+
+// What a reader of the run needs beside a verdict: why a repo could not be decided, or why it counts as holding code.
+export function statusNote(d) {
+  if (d.status === 'unreadable') return ` (${d.reason})`;
+  if (d.status === 'named' && d.truncated) return ' (file list cut by GitHub, counted as holding code)';
+  return '';
 }
 
 function main(argv) {
@@ -208,7 +221,7 @@ function main(argv) {
     registry,
     dryRun: argv.includes('--dry-run'),
   });
-  for (const d of result.decisions) console.log(`${d.repo}: ${d.status}`);
+  for (const d of result.decisions) console.log(`${d.repo}: ${d.status}${statusNote(d)}`);
   for (const line of result.done) console.log(line);
 }
 

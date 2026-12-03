@@ -254,3 +254,79 @@ test('a dry run reports what it would do and calls nothing that writes', () => {
   assert.deepEqual(r.done, ['would open o/app', 'would close o/lib', 'would open o/.github', 'would open o/infra']);
   assert.equal(calls.some((c) => (c[0] === 'issue' && c[1] !== 'list') || c[0] === 'project' || c[0] === 'label'), false);
 });
+
+// ---- dna#2352: one repo that cannot be read never fails the report (one test per guarantee) ----------------------------------------
+
+import { ghRunner } from '../scripts/code-without-standards.mjs';
+import { mkdtempSync, writeFileSync, chmodSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+// A real `gh` on PATH: a script that answers from a table, so ghRunner's own spawn is what the tests exercise.
+function fakeGhOnPath({ big = 'o/huge', failing = 'o/gone', cut = 'o/cut' } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'fake-gh-'));
+  const script = `#!/usr/bin/env node
+const a = process.argv.slice(2).join(' ');
+if (a.startsWith('api orgs/o/repos')) { console.log(['o/app', '${big}', '${failing}', '${cut}', 'o/after'].join('\\n')); process.exit(0); }
+if (a.includes('/git/trees/')) {
+  if (a.includes('${failing}')) { process.exitCode = 1; }
+  else if (a.includes('${big}')) {
+    const tree = Array.from({ length: 20000 }, (_, i) => ({ type: 'blob', path: 'docs/page-' + i + '-' + 'x'.repeat(40) + '.md' }));
+    tree.push({ type: 'blob', path: 'src/last.ts' });
+    process.stdout.write(JSON.stringify({ truncated: false, tree }));
+  } else if (a.includes('${cut}')) { process.stdout.write(JSON.stringify({ truncated: true, tree: [{ type: 'blob', path: 'README.md' }] })); }
+  else { process.stdout.write(JSON.stringify({ truncated: false, tree: [{ type: 'blob', path: 'README.md' }] })); }
+} else if (a.startsWith('issue list')) { console.log('[]'); }
+`;
+  writeFileSync(join(dir, 'gh'), script);
+  chmodSync(join(dir, 'gh'), 0o755);
+  return { dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } };
+}
+
+test('G1: a tree is read in full however large: a gh answer over 1 MiB yields the whole tree, and the repo is decided on it', () => {
+  const { env } = fakeGhOnPath();
+  const gh = ghRunner(env);
+  const { paths, truncated } = readTree(gh, 'o/huge');
+  assert.equal(truncated, false);
+  assert.equal(paths.length, 20001);
+  assert.equal(paths.at(-1), 'src/last.ts');
+  assert.equal(decide({ repo: 'o/huge', paths, truncated, override: undefined }).status, 'named');
+});
+
+function readFakeOrg() {
+  const { env } = fakeGhOnPath();
+  const r = run({ gh: ghRunner(env), owner: 'o', issuesRepo: 'o/.github', assignee: 'p', registry: {}, dryRun: true });
+  return Object.fromEntries(r.decisions.map((d) => [d.repo, d]));
+}
+
+test('G2 (b1): a repo whose tree cannot be read, and one whose tree GitHub cut, are each named with their reason', () => {
+  const by = readFakeOrg();
+  assert.equal(by['o/gone'].status, 'unreadable');
+  assert.match(by['o/gone'].reason, /gh api repos\/o\/gone\/git\/trees/);
+  assert.equal(by['o/cut'].status, 'named');
+  assert.equal(by['o/cut'].truncated, true);
+});
+
+test('G2 (b2): every repo after one that could not be read is still decided, and an unreadable repo opens no report', () => {
+  const by = readFakeOrg();
+  assert.equal(by['o/after'].status, 'no-code');
+  const { env } = fakeGhOnPath();
+  const r = run({ gh: ghRunner(env), owner: 'o', issuesRepo: 'o/.github', assignee: 'p', registry: {}, dryRun: true });
+  assert.equal(r.actions.some((a) => a.repo === 'o/gone'), false);
+});
+
+test('G3: the run finishes green whatever the report found, names the unreadable repo, and no job waits on the report', () => {
+  const { env, dir } = fakeGhOnPath();
+  writeFileSync(join(dir, 'registry.json'), '{}');
+  writeFileSync(join(dir, 'config.md'), '- **Hub:** Peter P (@Peter-P) — y\n| Manifest Steward — the apex | Peter P |\n');
+  const script = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'code-without-standards.mjs');
+  const r = spawnSync('node', [script, '--registry', join(dir, 'registry.json'), '--owner', 'o', '--issues-repo', 'o/.github', '--config', join(dir, 'config.md'), '--dry-run'], { env, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /o\/gone: unreadable \(.*trees/);
+  assert.match(r.stdout, /o\/cut: named \(file list cut by GitHub/);
+  assert.match(r.stdout, /o\/after: no-code/);
+  const workflow = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '.github', 'workflows', 'distribute-claude-config.yml'), 'utf8');
+  assert.equal(/needs:\s*\[?[^\n]*code-without-standards/.test(workflow), false, 'no job may wait on the report');
+});
