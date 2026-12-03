@@ -10,8 +10,10 @@ export const MARKED_ONLY = [{ key: 'landing-gate', file: 'landing-gate.yml' }, {
 
 // Returns the file names (under `distributed/`) the repository receives, in a fixed order.
 // Nothing is copied while `distribute-caller-workflows` is not true, marked or not: a push of a workflow file needs the `workflow` scope on REPOS_PAT,
-// and a refused push would fail every repo's sync.
-export function callersFor({ registry, repo }) {
+// and a refused push would fail every repo's sync. Nor is anything copied unless the run observed that the token can push one (`workflowScope` is `present`,
+// from token-workflow-scope.mjs): a scope that is missing or cannot be read withholds the callers and never fails a sync (NXD-Solutions/dna#2390).
+export function callersFor({ registry, repo, workflowScope }) {
+  if (workflowScope !== 'present') return [];
   if (registry?.['distribute-caller-workflows'] !== true) return [];
   const override = registry.overrides?.[repo] ?? {};
   return [...EVERY_SUBSCRIBER, ...MARKED_ONLY.filter(({ key }) => override[key] === true).map(({ file }) => file)];
@@ -20,7 +22,7 @@ export function callersFor({ registry, repo }) {
 function main(argv) {
   const arg = (name) => argv[argv.indexOf(name) + 1];
   const registry = JSON.parse(readFileSync(arg('--registry'), 'utf8'));
-  for (const file of callersFor({ registry, repo: arg('--repo') })) console.log(file);
+  for (const file of callersFor({ registry, repo: arg('--repo'), workflowScope: arg('--workflow-scope') })) console.log(file);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main(process.argv.slice(2));

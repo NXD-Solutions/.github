@@ -38,8 +38,23 @@ env:
 jobs:
   preflight:
     runs-on: ubuntu-latest
+    outputs:
+      workflow-scope: ${{ steps.token.outputs.workflow-scope }}
     steps:
       - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      # Whether REPOS_PAT can push a workflow file is observed here, not assumed (NXD-Solutions/dna#2390): one read of the scopes GitHub reports for it, written to the run summary as
+      # `workflow scope: present | missing | cannot be read`. It writes nothing to any repository, prints no part of the token and never fails the run. The sync copies no caller workflow
+      # unless it reads `present`, so a token that cannot push one withholds the callers and no sync fails on a refused push.
+      - name: Observe whether the token can push a workflow file
+        id: token
+        env:
+          GH_TOKEN: ${{ secrets.REPOS_PAT }}
+        run: node scripts/token-workflow-scope.mjs
 
       - name: Preflight
         run: |
@@ -127,7 +142,7 @@ jobs:
           fi
 
   sync:
-    needs: load-subscribers
+    needs: [preflight, load-subscribers]
     # The timer starts no sync (NXD-Solutions/.github#409): only a manual start distributes.
     if: github.event_name != 'schedule' && !inputs.reopen-sync-tasks
     runs-on: ubuntu-latest
@@ -436,6 +451,7 @@ jobs:
         id: caller
         env:
           REPO: ${{ matrix.repo }}
+          WORKFLOW_SCOPE: ${{ needs.preflight.outputs.workflow-scope }}
         run: |
           # Each check is a reusable workflow here; a repo needs a caller to run it, and org-wide
           # rulesets are not available on this plan. So the callers travel with the sync PR (.github#394, #422).
@@ -444,13 +460,13 @@ jobs:
           # which only the principal can confirm; a push refused for the scope would fail every repo's sync), and the
           # landing-gate caller only for a repo marked `landing-gate: true`.
           python3 -c "import yaml, json; print(json.dumps(yaml.safe_load(open('.github/claude-rules-overrides.yml')) or {}))" > "$RUNNER_TEMP/caller-registry.json"
-          callers=$(node scripts/caller-workflows.mjs --registry "$RUNNER_TEMP/caller-registry.json" --repo "$REPO")
+          callers=$(node scripts/caller-workflows.mjs --registry "$RUNNER_TEMP/caller-registry.json" --repo "$REPO" --workflow-scope "$WORKFLOW_SCOPE")
           # The output holds one path per line, empty when nothing is copied: the two steps below name the files only when they were
           # copied. A pathspec that matches nothing makes git add, and so the PR step, fail for every repo.
           # GAP: Unplaced: https://github.com/NXD-Solutions/.github/issues/433
           { echo "path<<CALLER_PATHS_EOF"; for f in $callers; do echo ".github/workflows/$f"; done; echo "CALLER_PATHS_EOF"; } >> "$GITHUB_OUTPUT"
           if [ -z "$callers" ]; then
-            echo "::notice title=Caller not distributed::no caller is copied to $REPO (distribute-caller-workflows is not true in the registry)."
+            echo "::notice title=Caller not distributed::no caller is copied to $REPO (distribute-caller-workflows is not true in the registry, or the token's workflow scope was not observed present: it is $WORKFLOW_SCOPE)."
           else
             mkdir -p subscriber/.github/workflows/
             for f in $callers; do cp "$GITHUB_WORKSPACE/distributed/$f" "subscriber/.github/workflows/$f"; done
