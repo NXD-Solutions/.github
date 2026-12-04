@@ -112,5 +112,6 @@ overrides:
     consumes: []
   NXD-Solutions/dna:
     builds:
+      - dna
       - enterprise-architecture
     consumes: []
