@@ -446,6 +446,14 @@ jobs:
                       sys.exit(1)
           "
 
+      - name: Withhold domain whitelists from a repository that is not private
+        # A whitelist names what a team may do under the principal's account, so its record stays private: it never reaches a
+        # public repository, and one whose visibility cannot be read is treated as public (NXD-Solutions/.github#450). Runs after
+        # the guard above, which needs the copied files present. The summary names the file and the repository, never its content.
+        env:
+          GH_TOKEN: ${{ secrets.REPOS_PAT }}
+        run: node scripts/whitelist-visibility.mjs "${{ matrix.repo }}" subscriber
+
       - name: Copy PR template
         run: |
           mkdir -p subscriber/.github/
