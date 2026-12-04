@@ -34,7 +34,7 @@
 # Copies the callers of the checks (.github#394, #422) into subscribers: the PR-names-its-issue caller into every one, the
 # landing-gate caller into those marked `landing-gate: true` above. Pushing a workflow file
 # needs the `workflow` scope on REPOS_PAT; the principal confirms it, then sets this true.
-distribute-caller-workflows: false
+distribute-caller-workflows: true
 
 universal-domains:  # consumed by every repo by nature (Peter, 2026-10-18; dna#1391)
   - framework
@@ -52,6 +52,7 @@ overrides:
   NXD-Solutions/studies:
     exclude: true  # holds only issues (the study library); receives no DNA, by the principal's decision
   NXD-Solutions/Manager-Assistant-v2:
+    landing-gate: true
     builds:
       - application-development
       - deployment
