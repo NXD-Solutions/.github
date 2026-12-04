@@ -40,7 +40,8 @@ const run = (mod, answer) => {
 };
 
 async function mutant(from, to) {
-  const src = readFileSync(new URL('../scripts/whitelist-visibility.mjs', import.meta.url), 'utf8');
+  // Read as LF whatever the checkout wrote, so a mutation's multi-line text is found on a CRLF checkout too.
+  const src = readFileSync(new URL('../scripts/whitelist-visibility.mjs', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
   assert.equal(src.split(from).length, 2, `the mutation's text occurs once: ${from.slice(0, 60)}`);
   const dir = mkdtempSync(join(tmpdir(), 'whitelist-visibility-mutant-'));
   dirs.push(dir);
