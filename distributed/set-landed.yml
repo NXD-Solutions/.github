@@ -10,6 +10,8 @@ on:
       - 'landed/**'
       - 'feature/**'
       - 'bug/**'
+      # A candidate's merge into main restores the stage of a Feature above a leaf it closes (NXD-Solutions/dna#2432); the script ignores any other merge into main.
+      - 'main'
 
 jobs:
   set-landed:

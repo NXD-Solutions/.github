@@ -3,7 +3,7 @@
 // An issue of any of these kinds with a sub-issue still open is left as it is: an open sub-issue keeps its parent open, whatever the kind of the sub-issue. When a closed issue was the last open one beneath its top-level Feature, that Feature is set to Landed.
 // Only the Status field is written. A card already Done is left as it is, so is a Landed one where Landed is the target, and so is a card on a project with no such option (Critical, Priority).
 // A run is a function of the workflow's environment and an injected gql and close; the gh edge sits at the bottom.
-// Env: CLOSE_TOKEN (the workflow's own token: reads and closes issues of this repository, holds no secret), GH_TOKEN (optional: writes the organisation's projects), PR_MERGED, PR_BASE, PR_BODY, PR_REPO (owner/repo).
+// Env: CLOSE_TOKEN (the workflow's own token: reads and closes issues of this repository, holds no secret), GH_TOKEN (optional: writes the organisation's projects), PR_MERGED, PR_BASE, PR_HEAD_REF, PR_NUMBER, PR_BODY, PR_REPO (owner/repo).
 // An organisation's secrets do not reach a private repository on the Free plan (observed on NXD-Solutions/test-board, NXD-Solutions/dna#2260), so a repository may have no project token. Without one the issue is closed
 // and its card left to the project's own "Item closed" automation, and a top-level Feature's Landed to the hub; each skipped card write is a warning and a job-summary line, never a silent pass. Only an issue that could not be closed fails the run.
 // GAP: Unplaced: https://github.com/NXD-Solutions/.github/issues/437
@@ -13,9 +13,14 @@ import { pathToFileURL } from 'node:url';
 
 export const STATUS_LANDED = 'Landed';
 export const STATUS_DONE = 'Done';
+export const STATUS_PROGRESS = 'In progress';
 
 // Only a merge qualifies, and only into a feature branch, a bug branch or `landed/<something>`: the event's own `merged` flag and the base, both, so a closed-unmerged pull request or a merge into any other base moves nothing.
 export const qualifies = ({ merged, base }) => String(merged) === 'true' && /^(?:landed|feature|bug)\/.+/.test(String(base ?? ''));
+
+// A candidate's merge into `main` restores the stage of each Feature above the leaves it closes (NXD-Solutions/dna#2432, the `.github` part: this repository's Task NXD-Solutions/.github#456):
+// a Feature with an issue beneath it Landed or Done and another beneath it neither reads In progress. Only a merge of a `candidate/<name>` branch into `main` counts; a release or an automated pull request closes no Feature's leaf.
+export const qualifiesCandidate = ({ merged, base, head }) => String(merged) === 'true' && String(base ?? '') === 'main' && /^candidate\/.+/.test(String(head ?? ''));
 
 // Issues a body closes in the pull request's own repository, as `owner/repo#n`: Closes/Fixes/Resolves, bare or qualified, once each. A reference to another repository is ignored.
 export function closedIssues(body, repo) {
@@ -106,15 +111,94 @@ function rollUp(issue, ref, gql, log, cards, owe) {
   setCards(fetchIssue(parentRef, gql), parentRef, STATUS_LANDED, new Set([STATUS_LANDED, STATUS_DONE]), gql, log);
 }
 
+// The Feature (or Sub-Feature) above a leaf, read whole: its own cards, and each issue beneath it with its state, repository and cards (`opts.cards` false reads no card: the workflow's own token may not).
+const STATUS_ONLY = 'projectItems(first:50){ nodes{ status:fieldValueByName(name:"Status"){ ... on ProjectV2ItemFieldSingleSelectValue{ name } } } }';
+const featureQuery = (cards) => `query($o:String!,$r:String!,$n:Int!){ repository(owner:$o,name:$r){ issue(number:$n){ number state issueType{ name } parent{ number repository{ nameWithOwner } issueType{ name } } subIssues(first:100){ nodes{ number state repository{ nameWithOwner } ${cards ? STATUS_ONLY : ''} } } ${cards ? ISSUE_CARDS : ''} } } }`;
+const fetchFeature = (ref, gql, cards) => { const [repo, num] = ref.split('#'); const [owner, name] = repo.split('/'); return gql(featureQuery(cards), { o: owner, r: name, n: Number(num) }).data.repository.issue; };
+
+const RESTORED_FROM = ['Backlog', 'Ready', 'In review', STATUS_LANDED];
+const FEATURE_TYPES = ['Feature', 'Sub-Feature'];
+
+// decideStage(feature) — { move: false } or { move: true, from, landed, open }: an open Feature or Sub-Feature with a card reading Backlog, Ready, In review or Landed, an issue beneath it Landed or Done by a card and another beneath it
+// neither (open by its state) must read In progress (NXD-Solutions/dna#2432). A Feature whose own issue is closed, or already In progress, is left as it is.
+export function decideStage(feature) {
+  if (!FEATURE_TYPES.includes(feature?.issueType?.name) || feature.state !== 'OPEN') return { move: false };
+  const from = [...new Set((feature.projectItems?.nodes ?? []).map((c) => c.status?.name).filter((s) => RESTORED_FROM.includes(s)))];
+  if (!from.length) return { move: false };
+  const subs = feature.subIssues?.nodes ?? [];
+  const settled = (s) => (s.projectItems?.nodes ?? []).some((c) => [STATUS_LANDED, STATUS_DONE].includes(c.status?.name));
+  const at = (s) => `${s.repository?.nameWithOwner ?? ''}#${s.number}`;
+  const landed = subs.filter(settled).map(at);
+  const open = subs.filter((s) => !settled(s) && s.state === 'OPEN').map(at);
+  return landed.length && open.length ? { move: true, from, landed, open } : { move: false };
+}
+
+// Sets one issue's cards that read one of `from` to `target`, on every project they are on; a card reading anything else is left as it is. A failure throws to the caller.
+function setCardsFrom(issue, ref, target, from, gql, log) {
+  for (const c of issue?.projectItems?.nodes ?? []) {
+    const now = c.status?.name;
+    if (!from.includes(now)) { log(`${ref}: card on project ${c.project.number} reads ${now ?? 'nothing'}: left as it is`); continue; }
+    const field = gql(STATUS, { p: c.project.id }).data.node.field;
+    const option = field?.options.find((o) => o.name === target);
+    if (!option) { log(`${ref}: project ${c.project.number} has no Status ${target}: left as it is`); continue; }
+    gql(SET, { p: c.project.id, i: c.id, f: field.id, o: option.id });
+    log(`${ref}: card on project ${c.project.number} set to ${target}`);
+  }
+}
+
+export const stageNote = ({ from, landed, open }, { pr, repo }) => [
+  `## Move: ${STATUS_PROGRESS}`,
+  `**From session:** set-landed workflow (${repo})`,
+  `**Moved:** ${from.join(', ')} → ${STATUS_PROGRESS}`,
+  `**Cause:** candidate pull request ${repo}#${pr} merged into \`main\`. ${open.join(', ')} beneath it ${open.length === 1 ? 'is' : 'are'} neither Landed nor Done while ${landed.join(', ')} ${landed.length === 1 ? 'is' : 'are'}.`,
+].join('\n');
+
+// A candidate's merge into `main` closes leaves; each Feature above one reads In progress when the state above holds (NXD-Solutions/dna#2432). Walks up from each leaf through Features and Sub-Features, each once.
+// Without a project token no card is read, so the check is the hub's, and owed. Returns the number of failures; a Feature's failure never stops the others. `opts.comment(ref, body)` posts the note.
+export function restoreStages(refs, gql, log, err, comment, opts = {}) {
+  const { cards = true, warn = () => {}, stats = { owed: [] }, pr = '?', repo = '?' } = opts;
+  const owe = (line) => { stats.owed.push(line); warn(line); };
+  const seen = new Set();
+  let failed = 0;
+  for (const leaf of refs) {
+    let current = leaf;
+    for (let depth = 0; depth < 4; depth++) {
+      try {
+        const parent = fetchFeature(current, gql, false)?.parent;
+        if (!parent || !FEATURE_TYPES.includes(parent.issueType?.name)) break;
+        const parentRef = `${parent.repository.nameWithOwner}#${parent.number}`;
+        current = parentRef;
+        if (seen.has(parentRef.toLowerCase())) continue;
+        seen.add(parentRef.toLowerCase());
+        if (!cards) { owe(`${parentRef}: a candidate carrying ${leaf} merged, so its stage is to be checked against its work: left to the hub: no project token reached this run`); continue; }
+        const feature = fetchFeature(parentRef, gql, true);
+        const decision = decideStage(feature);
+        if (!decision.move) { log(`${parentRef}: left as it is`); continue; }
+        setCardsFrom(feature, parentRef, STATUS_PROGRESS, RESTORED_FROM, gql, log);
+        comment(parentRef, stageNote(decision, { pr, repo }));
+        log(`${parentRef}: ${decision.from.join(', ')} → ${STATUS_PROGRESS}, noted`);
+      } catch (e) {
+        err(`${current}: ${e.message}`);
+        failed++;
+        break;
+      }
+    }
+  }
+  return failed;
+}
+
 // Returns the exit code. A run that cannot work (no token of any kind) fails visibly and makes no call, never a quiet pass. With only the workflow's own token the issues are closed and the cards owed are warned and summarised, and the run is green; only an issue that could not be closed fails it.
-export function run({ env, gql = (q, v) => realGql(q, v, env.GH_TOKEN || env.CLOSE_TOKEN), close = (ref) => realClose(ref, env.CLOSE_TOKEN), log = console.log, err = console.error, warn = (l) => console.log(`::warning title=Card left to the hub or the project::${l}`), summary = (l) => summaryLine(env, l) }) {
-  if (!qualifies({ merged: env.PR_MERGED, base: env.PR_BASE })) { log('not a merge into a feature, bug or landing branch: nothing to move'); return 0; }
+export function run({ env, gql = (q, v) => realGql(q, v, env.GH_TOKEN || env.CLOSE_TOKEN), close = (ref) => realClose(ref, env.CLOSE_TOKEN), comment = (ref, body) => realComment(ref, body, env.GH_TOKEN), log = console.log, err = console.error, warn = (l) => console.log(`::warning title=Card left to the hub or the project::${l}`), summary = (l) => summaryLine(env, l) }) {
+  const candidate = qualifiesCandidate({ merged: env.PR_MERGED, base: env.PR_BASE, head: env.PR_HEAD_REF });
+  if (!candidate && !qualifies({ merged: env.PR_MERGED, base: env.PR_BASE })) { log('not a merge into a feature, bug or landing branch, nor a candidate into main: nothing to move'); return 0; }
   const refs = closedIssues(env.PR_BODY, env.PR_REPO);
   if (!refs.length) { log('no issue of this repository named by a closing keyword: nothing to move'); return 0; }
   if (!env.GH_TOKEN && !env.CLOSE_TOKEN) { err("no token was given: neither one that writes the organisation's projects nor the workflow's own"); return 1; }
   const cards = Boolean(env.GH_TOKEN);
   const stats = { owed: [] };
-  const failed = land(refs, gql, log, err, close, { cards, warn, stats });
+  const failed = candidate
+    ? restoreStages(refs, gql, log, err, comment, { cards, warn, stats, pr: env.PR_NUMBER, repo: env.PR_REPO })
+    : land(refs, gql, log, err, close, { cards, warn, stats });
   for (const line of stats.owed) summary(line);
   return failed ? 1 : 0;
 }
@@ -130,6 +214,13 @@ export const ghArgs = (query, vars = {}) => ['api', 'graphql', '-f', `query=${qu
 
 function realGql(query, vars, token) {
   return JSON.parse(execFileSync('gh', ghArgs(query, vars), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, GH_TOKEN: token } }));
+}
+
+// Posts a comment on an issue, with the project token: a Feature may sit in another repository than the pull request's, which the workflow's own token cannot write.
+function realComment(ref, body, token) {
+  if (!token) throw new Error('no token that comments was given');
+  const [repo, num] = ref.split('#');
+  execFileSync('gh', ['api', '-X', 'POST', `repos/${repo}/issues/${num}/comments`, '-f', `body=${body}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, GH_TOKEN: token } });
 }
 
 // Closes an issue of this repository as completed, with the workflow's own token, which is scoped to this repository alone.

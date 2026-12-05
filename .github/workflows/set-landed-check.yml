@@ -1,6 +1,7 @@
 name: Set Landed Check
 
 # Settles each issue a pull request closes when it is merged into a feature branch, a bug branch or a landing branch (`landed/<name>`) (NXD-Solutions/dna#2004, #2260): a Task, a Bug or a sub-Feature is closed and set Done on every project its card is on; a top-level Feature is set Landed.
+# A candidate (`candidate/<name>`) merged into `main` moves no leaf; a Feature above a leaf it closes reads In progress when an issue beneath it is still neither Landed nor Done (NXD-Solutions/dna#2432).
 # The logic is `scripts/set-landed.mjs` (tested in `verification/set-landed.test.mjs`); the caller is `distributed/set-landed.yml`, copied byte for byte into every repo with a landing branch.
 # No project is named: a card on a project with no such status (Critical, Priority) is left as it is, and the run says so.
 # The token that writes the organisation's projects is a secret the caller passes where the repository has one: PROJECTS_PAT, else ADD_TO_PROJECT_PAT. Without one the issue is still closed with the workflow's own token,
@@ -49,6 +50,8 @@ jobs:
           CLOSE_TOKEN: ${{ github.token }}
           PR_MERGED: ${{ github.event.pull_request.merged }}
           PR_BASE: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           # The body goes through the environment, never into the command line: it is text anyone with write access to the pull request can set.
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_REPO: ${{ github.repository }}
