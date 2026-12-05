@@ -26,7 +26,8 @@ jobs:
   set-landed:
     name: Set Landed
     # The script checks the merge and the base itself, so the caller's filter and this condition are a second guard, not the only one.
-    if: ${{ github.event.pull_request.merged == true }}
+    # A merge into `main` counts only when its head is a candidate branch (NXD-Solutions/dna#2432), the same condition as the caller's, so a caller that lacks it starts no runner either.
+    if: ${{ github.event.pull_request.merged == true && (github.event.pull_request.base.ref != 'main' || startsWith(github.event.pull_request.head.ref, 'candidate/')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

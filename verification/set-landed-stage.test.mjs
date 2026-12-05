@@ -134,3 +134,17 @@ test('decideStage reads the same state as the filing script: a Done sibling coun
   assert.equal(decideStage(feature([sub(2, 'OPEN', null)])).move, false);
   assert.match(stageNote({ from: ['Landed'], landed: ['o/r#1'], open: ['o/r#2'] }, { pr: 9, repo: 'o/r' }), /o\/r#9 merged into `main`/);
 });
+
+// Review F1 on NXD-Solutions/.github#457: no runner starts for a merge into `main` that is no candidate's. The condition is a job-level `if` in the caller and in the workflow it calls; its text is checked here, its
+// evaluation by GitHub needs a run on a repository that receives the caller (not run).
+test('review F1, the case: the caller and the called workflow carry the candidate condition at job level, so a release or an automated merge into main starts no runner', async () => {
+  const { readFileSync } = await import('node:fs');
+  const COND = "github.event.pull_request.base.ref != 'main' || startsWith(github.event.pull_request.head.ref, 'candidate/')";
+  const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const caller = read('distributed/set-landed.yml');
+  const called = read('.github/workflows/set-landed-check.yml');
+  assert.match(caller, /\n {4}if: \$\{\{ github\.event\.pull_request\.base\.ref != 'main' \|\| startsWith\(github\.event\.pull_request\.head\.ref, 'candidate\/'\) \}\}\n/);
+  assert.ok(called.includes(COND), 'the called workflow carries it too');
+  assert.match(called, /if: \$\{\{ github\.event\.pull_request\.merged == true && \(/);
+  assert.match(caller, /- 'landed\/\*\*'\n\s+- 'feature\/\*\*'\n\s+- 'bug\/\*\*'/, 'the other branches are unchanged');
+});
