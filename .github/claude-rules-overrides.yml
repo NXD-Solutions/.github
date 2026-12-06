@@ -64,7 +64,7 @@ overrides:
       - security
       - compliance
       - procurement
-  NXD-Solutions/packages:
+  NXD-Solutions/framework:
     builds:
       - security
       - ai-prompting

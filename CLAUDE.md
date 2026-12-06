@@ -13,7 +13,7 @@ This repo never hosts a session (Peter, 2026-10-18; recorded as `standards-exemp
 **The DNA still changes what is content, not code:** `.github/PULL_REQUEST_TEMPLATE.md` and the subscription registry's values (`.github/claude-rules-overrides.yml`). A change to the registry's *shape* is read by code, so the DNA states it as a requirement and Framework implements it.
 
 **Found a defect here?**
-- In the code: an issue on `NXD-Solutions/packages`, for the Framework Steward.
+- In the code: an issue on `NXD-Solutions/framework`, for the Framework Steward.
 - In what the code is required to do: an issue on `NXD-Solutions/dna`.
 
 **Merging into `main` is the principal's** until the merge right is recorded in `org.config.md`.
