@@ -1,0 +1,31 @@
+name: Review Verdict
+
+# Distributed byte for byte to every subscribed repo by NXD-Solutions/.github's Distribute Claude Config workflow, from `distributed/` there. It is not a workflow of that repo.
+# Never edit it in a subscriber: the next copy overwrites it. The check itself is in `review-verdict-check.yml` in NXD-Solutions/.github.
+#
+# It keeps one commit status, `review-verdict`, on a pull request into the default branch: not passing while the newest `## Review:` note asks for changes (NXD-Solutions/dna#2475).
+# It runs again whenever a condition changes, not only on a push: a pull request event, and a comment that opens `## Review:` (a review note is a comment) created, edited or
+# deleted. A comment edited so that it no longer opens `## Review:` is heard through `changes.body.from`, because its request for changes would otherwise stand with no note left.
+# A draft is skipped: it cannot be merged, and the run when it is marked ready sets the status.
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  issue_comment:
+    types: [created, edited, deleted]
+
+jobs:
+  review-verdict:
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.draft == false) ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request && (startsWith(github.event.comment.body, '## Review:') || startsWith(github.event.changes.body.from, '## Review:')))
+    # statuses: write sets the `review-verdict` status on the head, the only write. pull-requests and issues are read: the pull request and its comments. The job runs no pull-request code.
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      statuses: write
+    uses: NXD-Solutions/.github/.github/workflows/review-verdict-check.yml@main
+    with:
+      number: ${{ github.event.pull_request.number || github.event.issue.number }}
