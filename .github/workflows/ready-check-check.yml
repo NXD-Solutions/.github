@@ -1,0 +1,61 @@
+name: Ready Check
+
+# Sets one commit status, `ready-check`, on a pull request, draft or not (NXD-Solutions/.github#462, under NXD-Solutions/dna#2494): not passing while an item it names has a DoR field that does not read *Passed*,
+# an item past *Ready* with no record excepted (the rule keeps its forward moves). It reads GitHub's own link between the pull request and its issues; no pull-request code runs here.
+# The caller decides when it runs (`distributed/ready-check.yml`). Making the status a required check is a setting of each repository, not of this workflow.
+
+on:
+  workflow_call:
+    inputs:
+      # The pull request to evaluate: the event that started the caller names it differently (a pull request, a comment's issue), so the caller passes it.
+      number:
+        type: string
+        required: true
+      # Where the scripts are read from. The distributed caller never passes it, so every repo reads `main`; a test run on a scratch repository names a branch of this repo.
+      script_ref:
+        type: string
+        default: main
+
+# The status is the one write; the rest is read. Issue fields and the card's Status are read through the GraphQL API with the workflow token; where it cannot read them the status fails, never passes.
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  statuses: write
+
+# gh sends no usage data (NXD-Solutions/dna:nxd-practices/appendix/technology-admission/gh/gh-2.99.md).
+env:
+  GH_TELEMETRY: "false"
+
+# One run per pull request, the latest event's: a later evaluation is never overtaken by an earlier one that was still reading.
+concurrency:
+  group: ready-check-${{ github.repository }}-${{ inputs.number }}
+  cancel-in-progress: true
+
+jobs:
+  verdict:
+    name: verdict
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout .github (for the scripts)
+        uses: actions/checkout@v5
+        with:
+          repository: NXD-Solutions/.github
+          ref: ${{ inputs.script_ref }}
+          path: .github-ready-check
+          sparse-checkout: |
+            scripts/ready-check.mjs
+            scripts/pr-names-issue.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Evaluate the pull request and set its status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.number }}
+        run: node .github-ready-check/scripts/ready-check.mjs
