@@ -1,7 +1,7 @@
 name: Ready Check
 
 # Sets one commit status, `ready-check`, on a pull request, draft or not (NXD-Solutions/.github#462, under NXD-Solutions/dna#2494): not passing while an item it names has a DoR field that does not read *Passed*,
-# an item past *Ready* with no record excepted (the rule keeps its forward moves). It reads GitHub's own link between the pull request and its issues; no pull-request code runs here.
+# an empty field failing at any stage (the workflow's token cannot read a card's Status). It reads GitHub's own link between the pull request and its issues; no pull-request code runs here.
 # The caller decides when it runs (`distributed/ready-check.yml`). Making the status a required check is a setting of each repository, not of this workflow.
 
 on:
