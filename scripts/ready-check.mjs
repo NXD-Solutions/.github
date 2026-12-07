@@ -13,14 +13,18 @@ export const DESCRIPTION_MAX = 140; // GitHub keeps 140 characters of a status d
 // The kinds that carry a DoR field (`project-management.md`: Tasks, Bugs and Features, a Sub-Feature read as a Feature). Any other kind, a Spike, Decision Request, gap or Incident, has no readiness check to pass.
 export const CHECKED_TYPES = ["Task", "Bug", "Feature", "Sub-Feature"];
 
+// A gap issue is typed Task but is no unit of work to be readied: it is marked by the label `gap` (`gaps.md`), its plan closes it, and its card reads Done with no readiness record. It passes.
+export const GAP_LABEL = "gap";
+
 // The stages past *Ready*, where an empty field means *not recorded*, not *Not checked*.
 export const PAST_READY = ['In progress', 'In review', 'Landed', 'Done'];
 
 // verdictOf(issue) → { ok, why }: `issue` is { ref, type, dor, status }; `type` the issue type's name. A kind that carries no DoR field passes; a type that could not be read is no (whitelisting-only); `dor` the DoR field's value or null when it is empty, `status` the card's Status or null when none could be read.
 // Whitelisting-only: an item passes when it is found Passed, or found past *Ready* with no record; a field or a Status that could not be read is no.
-export function verdictOf({ ref, type, dor, status }) {
+export function verdictOf({ ref, type, labels, dor, status }) {
   if (type === null || type === undefined) return { ok: false, why: `${ref}: its type could not be read` };
   if (!CHECKED_TYPES.includes(type)) return { ok: true };
+  if ((labels ?? []).includes(GAP_LABEL)) return { ok: true };
   if (dor === 'Passed') return { ok: true };
   if (dor === 'Failed') return { ok: false, why: `${ref}: its readiness check failed` };
   if (dor === null || dor === undefined) {
@@ -44,7 +48,7 @@ export function evaluate({ issues, headRef }) {
 }
 
 const QUERY = `query($owner:String!,$name:String!,$n:Int!){ repository(owner:$owner,name:$name){ pullRequest(number:$n){ headRefOid headRefName
-  closingIssuesReferences(first:20){ nodes{ number repository{ nameWithOwner } issueType{ name }
+  closingIssuesReferences(first:20){ nodes{ number repository{ nameWithOwner } issueType{ name } labels(first:30){ nodes{ name } }
     issueFieldValues(first:20){ nodes{ ... on IssueFieldSingleSelectValue{ name field{ ... on IssueFieldSingleSelect{ name } } } } }
     projectItems(first:10){ nodes{ fieldValueByName(name:"Status"){ ... on ProjectV2ItemFieldSingleSelectValue{ name } } } } } } } } }`;
 
@@ -57,7 +61,7 @@ export function ghReaders({ repo, number, gh = ghExec }) {
     pull() {
       const [owner, name] = repo.split('/');
       const p = JSON.parse(gh(['api', 'graphql', '-f', `query=${QUERY}`, '-F', `owner=${owner}`, '-F', `name=${name}`, '-F', `n=${number}`])).data.repository.pullRequest;
-      return { headSha: p.headRefOid, headRef: p.headRefName, issues: p.closingIssuesReferences.nodes.map((n) => ({ ref: `${n.repository.nameWithOwner}#${n.number}`, type: n.issueType?.name ?? null, dor: dorOf(n), status: statusOf(n) })) };
+      return { headSha: p.headRefOid, headRef: p.headRefName, issues: p.closingIssuesReferences.nodes.map((n) => ({ ref: `${n.repository.nameWithOwner}#${n.number}`, type: n.issueType?.name ?? null, labels: (n.labels?.nodes ?? []).map((l) => l.name), dor: dorOf(n), status: statusOf(n) })) };
     },
   };
 }

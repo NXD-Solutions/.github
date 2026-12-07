@@ -52,6 +52,12 @@ test('a kind that carries no DoR field passes whatever its field and stage read;
   assert.equal(state([item(null, 'Backlog', 7, null)]).state, 'failure', 'a type that could not be read is no');
 });
 
+test('a gap issue, typed Task and labelled `gap`, passes; the same Task without the label is held', () => {
+  assert.equal(state([{ ...item(null, 'Done'), labels: ['gap'] }, { ...item(null, 'Backlog', 8), labels: ['gap'] }]).state, 'success');
+  assert.equal(state([{ ...item(null, 'Backlog'), labels: ['bug-ish'] }]).state, 'failure');
+  assert.equal(state([{ ...item(null, 'Backlog'), labels: [] }]).state, 'failure');
+});
+
 test('the readers take the DoR field and the card Status out of GitHub\'s answer', () => {
   const node = { issueFieldValues: { nodes: [{ name: 'Passed', field: { name: 'DoR' } }, { name: 'x', field: { name: 'Other' } }] }, projectItems: { nodes: [{ fieldValueByName: null }, { fieldValueByName: { name: 'Ready' } }] } };
   assert.equal(dorOf(node), 'Passed');
