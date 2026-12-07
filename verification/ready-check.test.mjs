@@ -5,7 +5,7 @@ import { CONTEXT, DESCRIPTION_MAX, verdictOf, evaluate, run, dorOf, statusOf } f
 
 // The promise (NXD-Solutions/.github#462, under NXD-Solutions/dna#2494): a pull request naming a Task, Bug or Feature whose DoR field reads *Not checked* or *Failed* fails a required check
 // that names the readiness check. Fixture reads only: no GitHub call anywhere in this suite. That the workflow does what these say is the run of the workflow on a scratch repository, recorded on the pull request.
-const item = (dor, status, n = 7) => ({ ref: `NXD-Solutions/x#${n}`, dor, status });
+const item = (dor, status, n = 7, type = 'Task') => ({ ref: `NXD-Solutions/x#${n}`, type, dor, status });
 const state = (issues, headRef = 'feature/a') => evaluate({ issues, headRef });
 
 test('Case: a draft pull request closing an item whose DoR field is empty in Backlog fails the check, naming the readiness check', () => {
@@ -44,6 +44,12 @@ test('a pull request naming no issue, and a release or automated one, is not thi
   assert.equal(state([]).state, 'success');
   assert.equal(state([item(null, 'Backlog')], 'release/platform-44.2.0').state, 'success');
   assert.equal(state([item(null, 'Backlog')], 'automated/update-ai-coding-rules').state, 'success');
+});
+
+test('a kind that carries no DoR field passes whatever its field and stage read; each kind that does is held', () => {
+  for (const type of ['Spike', 'Decision Request', 'Incident', 'Gap']) assert.equal(state([item(null, 'Backlog', 7, type)]).state, 'success', type);
+  for (const type of ['Task', 'Bug', 'Feature', 'Sub-Feature']) assert.equal(state([item(null, 'Backlog', 7, type)]).state, 'failure', type);
+  assert.equal(state([item(null, 'Backlog', 7, null)]).state, 'failure', 'a type that could not be read is no');
 });
 
 test('the readers take the DoR field and the card Status out of GitHub\'s answer', () => {
