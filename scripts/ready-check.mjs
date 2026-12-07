@@ -1,6 +1,6 @@
 // Holds a pull request from merging while the item it names has not passed its readiness check (NXD-Solutions/.github#462, under NXD-Solutions/dna#2494): it sets one commit status,
 // `ready-check`, on the pull request's head, draft or not, and does it again whenever a condition changes. The item's DoR field reads *Passed*, or the status fails and names the readiness check.
-// An item past *Ready* whose field is empty was never checked at all (*not recorded*, `project-management.md`): the rule keeps its forward moves, so it passes. The merge stays a person's act.
+// An empty field fails whatever the card's stage: the workflow's token cannot read a card's Status, so the check reads the field alone. The merge stays a person's act.
 // The decision is a pure function of reads; the gh edge sits at the bottom, and a run is a function of injected readers and gh, so the suite holds no GitHub call.
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -16,22 +16,15 @@ export const CHECKED_TYPES = ["Task", "Bug", "Feature", "Sub-Feature"];
 // A gap issue is typed Task but is no unit of work to be readied: it is marked by the label `gap` (`gaps.md`), its plan closes it, and its card reads Done with no readiness record. It passes.
 export const GAP_LABEL = "gap";
 
-// The stages past *Ready*, where an empty field means *not recorded*, not *Not checked*.
-export const PAST_READY = ['In progress', 'In review', 'Landed', 'Done'];
-
-// verdictOf(issue) → { ok, why }: `issue` is { ref, type, dor, status }; `type` the issue type's name. A kind that carries no DoR field passes; a type that could not be read is no (whitelisting-only); `dor` the DoR field's value or null when it is empty, `status` the card's Status or null when none could be read.
-// Whitelisting-only: an item passes when it is found Passed, or found past *Ready* with no record; a field or a Status that could not be read is no.
-export function verdictOf({ ref, type, labels, dor, status }) {
+// verdictOf(issue) → { ok, why }: `issue` is { ref, type, labels, dor }; `type` the issue type's name. A kind that carries no DoR field passes; a type that could not be read is no (whitelisting-only); `dor` the DoR field's value or null when it is empty.
+// Whitelisting-only: an item passes only when its field is found Passed; an empty field, or one that could not be read, is no.
+export function verdictOf({ ref, type, labels, dor }) {
   if (type === null || type === undefined) return { ok: false, why: `${ref}: its type could not be read` };
   if (!CHECKED_TYPES.includes(type)) return { ok: true };
   if ((labels ?? []).includes(GAP_LABEL)) return { ok: true };
   if (dor === 'Passed') return { ok: true };
   if (dor === 'Failed') return { ok: false, why: `${ref}: its readiness check failed` };
-  if (dor === null || dor === undefined) {
-    if (PAST_READY.includes(status)) return { ok: true };
-    if (status === null || status === undefined) return { ok: false, why: `${ref}: no readiness check recorded, and its stage could not be read` };
-    return { ok: false, why: `${ref}: no readiness check recorded` };
-  }
+  if (dor === null || dor === undefined) return { ok: false, why: `${ref}: no readiness check recorded` };
   return { ok: false, why: `${ref}: its readiness check reads "${dor}", not Passed` };
 }
 
@@ -49,11 +42,8 @@ export function evaluate({ issues, headRef }) {
 
 const QUERY = `query($owner:String!,$name:String!,$n:Int!){ repository(owner:$owner,name:$name){ pullRequest(number:$n){ headRefOid headRefName
   closingIssuesReferences(first:20){ nodes{ number repository{ nameWithOwner } issueType{ name } labels(first:30){ nodes{ name } }
-    issueFieldValues(first:20){ nodes{ ... on IssueFieldSingleSelectValue{ name field{ ... on IssueFieldSingleSelect{ name } } } } }
-    projectItems(first:10){ nodes{ fieldValueByName(name:"Status"){ ... on ProjectV2ItemFieldSingleSelectValue{ name } } } } } } } } }`;
+    issueFieldValues(first:20){ nodes{ ... on IssueFieldSingleSelectValue{ name field{ ... on IssueFieldSingleSelect{ name } } } } } } } } } }`;
 
-// The Status is read from the card the item sits on; an item on no card, or a card the token cannot read, has none.
-export const statusOf = (node) => (node.projectItems?.nodes ?? []).map((i) => i.fieldValueByName?.name ?? null).find((s) => s) ?? null;
 export const dorOf = (node) => (node.issueFieldValues?.nodes ?? []).find((v) => v?.field?.name === 'DoR')?.name ?? null;
 
 export function ghReaders({ repo, number, gh = ghExec }) {
@@ -61,7 +51,7 @@ export function ghReaders({ repo, number, gh = ghExec }) {
     pull() {
       const [owner, name] = repo.split('/');
       const p = JSON.parse(gh(['api', 'graphql', '-f', `query=${QUERY}`, '-F', `owner=${owner}`, '-F', `name=${name}`, '-F', `n=${number}`])).data.repository.pullRequest;
-      return { headSha: p.headRefOid, headRef: p.headRefName, issues: p.closingIssuesReferences.nodes.map((n) => ({ ref: `${n.repository.nameWithOwner}#${n.number}`, type: n.issueType?.name ?? null, labels: (n.labels?.nodes ?? []).map((l) => l.name), dor: dorOf(n), status: statusOf(n) })) };
+      return { headSha: p.headRefOid, headRef: p.headRefName, issues: p.closingIssuesReferences.nodes.map((n) => ({ ref: `${n.repository.nameWithOwner}#${n.number}`, type: n.issueType?.name ?? null, labels: (n.labels?.nodes ?? []).map((l) => l.name), dor: dorOf(n) })) };
     },
   };
 }
