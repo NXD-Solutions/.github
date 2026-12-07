@@ -39,7 +39,7 @@ const APPROVED = '## Review: approved';
 // `**From session:** <name>`, a literal line of a pull request's body and of a review note.
 export const sessionOf = (body) => /^\*\*From session:\*\*[ \t]*(.+?)[ \t]*$/m.exec(String(body ?? '').replace(/\r\n/g, '\n'))?.[1] ?? null;
 
-const isReviewNote = (comment) => String(comment?.body ?? '').trimStart().startsWith('## Review:');
+export const isReviewNote = (comment) => String(comment?.body ?? '').trimStart().startsWith('## Review:');
 
 // The latest review note of any answer: a comment that opens `## Review:`, the highest id. A later `changes requested` therefore decides over an earlier approval.
 export function latestReviewNote(comments) {
@@ -47,7 +47,7 @@ export function latestReviewNote(comments) {
   return notes.length === 0 ? null : notes.reduce((a, b) => (b.id > a.id ? b : a));
 }
 
-const answerOf = (note) => /^## Review:[ \t]*(.*?)[ \t]*$/m.exec(String(note.body).trimStart().replace(/\r\n/g, '\n'))?.[1] ?? '';
+export const answerOf = (note) => /^## Review:[ \t]*(.*?)[ \t]*$/m.exec(String(note.body).trimStart().replace(/\r\n/g, '\n'))?.[1] ?? '';
 const headReviewedOf = (note) => /^\*\*Head reviewed:\*\*[ \t]*([0-9a-fA-F]+)[ \t]*$/m.exec(String(note.body).replace(/\r\n/g, '\n'))?.[1]?.toLowerCase() ?? null;
 
 function approvalFailure({ notes, prBody, headSha }) {

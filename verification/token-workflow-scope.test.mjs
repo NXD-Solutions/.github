@@ -36,7 +36,7 @@ test('Guarantee 1, Case: with the flag on, a token lacking the right or whose ri
 });
 
 test('Guarantee 1, Mutation: only an observed `present` lets the callers flow, and the flag still decides after it', () => {
-  assert.deepEqual(callersFor({ registry, repo: MARKED, workflowScope: PRESENT }), ['pr-names-issue.yml', 'set-landed.yml', 'landing-gate.yml', 'landing-admission.yml']);
+  assert.deepEqual(callersFor({ registry, repo: MARKED, workflowScope: PRESENT }), ['pr-names-issue.yml', 'set-landed.yml', 'review-verdict.yml', 'landing-gate.yml', 'landing-admission.yml']);
   assert.deepEqual(callersFor({ registry: { ...registry, 'distribute-caller-workflows': false }, repo: MARKED, workflowScope: PRESENT }), []);
 });
 

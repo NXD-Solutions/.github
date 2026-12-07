@@ -1,0 +1,62 @@
+name: Review Verdict Check
+
+# Sets one commit status, `review-verdict`, on a pull request into the default branch (NXD-Solutions/dna#2475): not passing while the newest `## Review:` note asks for changes, passing
+# again when a session other than the pull request's author posts `## Review: approved`. A new commit alone clears nothing. A pull request with no review note is never made red.
+# It reads the API and checks out only this repository's own scripts: no pull-request code runs here. The caller decides when it runs (`distributed/review-verdict.yml`).
+on:
+  workflow_call:
+    inputs:
+      # The pull request to evaluate: the event that started the caller names it differently (a pull request, a comment's issue), so the caller passes it.
+      number:
+        type: string
+        required: true
+      # Where the scripts are read from. The distributed caller never passes it, so every repo reads `main`; a test run on a scratch repository names a branch of this repo.
+      script_ref:
+        type: string
+        default: main
+
+# The status is the one write; the rest is read.
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  statuses: write
+
+# gh sends no usage data (NXD-Solutions/dna:nxd-practices/appendix/technology-admission/gh/gh-2.99.md).
+env:
+  GH_TELEMETRY: "false"
+
+# One run per pull request, the latest event's: a later evaluation is never overtaken by an earlier one that was still reading.
+concurrency:
+  group: review-verdict-${{ github.repository }}-${{ inputs.number }}
+  cancel-in-progress: true
+
+jobs:
+  verdict:
+    name: verdict
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout .github (for the scripts)
+        uses: actions/checkout@v5
+        with:
+          repository: NXD-Solutions/.github
+          ref: ${{ inputs.script_ref }}
+          path: .github-review-verdict
+          sparse-checkout: |
+            scripts/review-verdict.mjs
+            scripts/landing-admission.mjs
+            scripts/pr-names-issue.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Evaluate the pull request and set its status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.number }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: node .github-review-verdict/scripts/review-verdict.mjs
