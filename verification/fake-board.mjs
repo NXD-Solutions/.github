@@ -2,8 +2,8 @@ import { land } from '../scripts/set-landed.mjs';
 // A fake of the board for the set-landed tests: keeps each issue's state, kind and parent, and each card's Status, so a read sees what an earlier write left.
 export const REPO = 'NXD-Solutions/Scratch';
 export const OTHER = 'NXD-Solutions/Other';
-export const OPT = { landed: 'opt-landed', done: 'opt-done', review: 'opt-review', backlog: 'opt-backlog' };
-export const NAME = { 'opt-landed': 'Landed', 'opt-done': 'Done', 'opt-review': 'In review', 'opt-backlog': 'Backlog' };
+export const OPT = { landed: 'opt-landed', done: 'opt-done', review: 'opt-review', backlog: 'opt-backlog', progress: 'opt-progress', ready: 'opt-ready' };
+export const NAME = { 'opt-landed': 'Landed', 'opt-done': 'Done', 'opt-review': 'In review', 'opt-backlog': 'Backlog', 'opt-progress': 'In progress', 'opt-ready': 'Ready' };
 
 // issues: { 'owner/repo#n': { type, state, parent?: 'owner/repo#m', status } }; one card per issue, on project 12.
 export function fakeBoard(issues) {
@@ -21,6 +21,8 @@ export function fakeBoard(issues) {
       state: i.state,
       issueType: { name: i.type },
       parent: p ? { number: Number(i.parent.split('#')[1]), repository: { nameWithOwner: i.parent.split('#')[0] }, issueType: { name: p.type }, parent: p.parent ? { issueType: { name: state[p.parent].type } } : null, subIssues: { nodes: kids(i.parent) } } : null,
+      // The issues beneath it with their repository and card, for the stage restore of a candidate's merge (NXD-Solutions/dna#2432).
+      subIssues: { nodes: Object.entries(state).filter(([, v]) => v.parent === ref).map(([r, v]) => ({ number: Number(r.split('#')[1]), state: v.state, repository: { nameWithOwner: r.split('#')[0] }, projectItems: { nodes: [{ status: v.status ? { name: v.status } : null }] } })) },
       subIssuesSummary: { total: k.length, completed: k.filter((c) => c.state === 'CLOSED').length },
       projectItems: { nodes: [{ id: `card:${ref}`, project: { id: 'P12', number: 12 }, status: i.status ? { name: i.status } : null }] },
     };
