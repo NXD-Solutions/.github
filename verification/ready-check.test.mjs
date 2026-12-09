@@ -100,6 +100,7 @@ test('the workflow files read the API and write one status; the caller is regist
   const reusable = readFileSync(new URL('../.github/workflows/ready-check-check.yml', import.meta.url), 'utf8');
   assert.match(reusable, /statuses: write/);
   assert.match(reusable, /issues: read/, 'the notes of an issue are read with the workflow token');
+  assert.match(reusable, /scripts\/item-hash\.mjs/,'the sparse checkout carries every script the check imports: a missing one fails the run, never the suite');
   assert.doesNotMatch(reusable, /pull_request_target|ref: \$\{\{ github\.event\.pull_request\.head/, 'no pull-request code is checked out');
   const caller = readFileSync(new URL('../distributed/ready-check.yml', import.meta.url), 'utf8');
   assert.match(caller, /ready-check-check\.yml@main/);
