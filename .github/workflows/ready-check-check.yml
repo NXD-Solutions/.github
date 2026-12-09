@@ -46,6 +46,7 @@ jobs:
           path: .github-ready-check
           sparse-checkout: |
             scripts/ready-check.mjs
+            scripts/item-hash.mjs
             scripts/pr-names-issue.mjs
           sparse-checkout-cone-mode: false
 

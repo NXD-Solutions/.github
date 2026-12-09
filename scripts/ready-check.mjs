@@ -1,11 +1,13 @@
-// Holds a pull request from merging while the item it names has not passed its readiness check (NXD-Solutions/.github#462, under NXD-Solutions/dna#2494): it sets one commit status,
-// `ready-check`, on the pull request's head, draft or not, and does it again whenever a condition changes. The item's DoR field reads *Passed*, or the status fails and names the readiness check.
-// An empty field fails whatever the card's stage: the workflow's token cannot read a card's Status, so the check reads the field alone. The merge stays a person's act.
+// Holds a pull request from merging while the item it names has no building-team acceptance at its present hash (NXD-Solutions/.github#468, under NXD-Solutions/dna#2504; before it, NXD-Solutions/.github#462): it sets one
+// commit status, `ready-check`, on the pull request's head, draft or not, and does it again whenever a condition changes. The item's newest `## Build: accepted` note carries `Hash:` equal to the hash of the item's Invariant
+// and Guarantee lines now, or the status fails and names the acceptance. The check reads the note and its hash alone: it reads no field and no card's Status, which the workflow's token cannot read. An item past Ready with no
+// acceptance fails it too, until its building team accepts it. The merge stays a person's act. The DoR field is retired (`moving-an-item.md`); the move-over records an acceptance for each item that had one.
 // The decision is a pure function of reads; the gh edge sits at the bottom, and a run is a function of injected readers and gh, so the suite holds no GitHub call.
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { EXEMPT_HEAD_PREFIXES } from './pr-names-issue.mjs';
+import { itemHash } from './item-hash.mjs';
 
 export const CONTEXT = 'ready-check';
 export const DESCRIPTION_MAX = 140; // GitHub keeps 140 characters of a status description.
@@ -16,16 +18,27 @@ export const CHECKED_TYPES = ["Task", "Bug", "Feature", "Sub-Feature"];
 // A gap issue is typed Task but is no unit of work to be readied: it is marked by the label `gap` (`gaps.md`), its plan closes it, and its card reads Done with no readiness record. It passes.
 export const GAP_LABEL = "gap";
 
-// verdictOf(issue) → { ok, why }: `issue` is { ref, type, labels, dor }; `type` the issue type's name. A kind that carries no DoR field passes; a type that could not be read is no (whitelisting-only); `dor` the DoR field's value or null when it is empty.
-// Whitelisting-only: an item passes only when its field is found Passed; an empty field, or one that could not be read, is no.
-export function verdictOf({ ref, type, labels, dor }) {
+// acceptanceOf(notes) — the newest `## Build: accepted` of an item's notes, by time: { hash, at }, or null. The hash is the twelve lower-case hex characters of its `Hash:` line, anything after them on the line ignored.
+// A note under another heading, a newer one of another kind included (a review, a question), is not read: the acceptance stands through them, and an edit voids it through its hash.
+export function acceptanceOf(notes) {
+  const found = (notes ?? []).filter((n) => /^## Build: accepted(?!\w)/.test(n?.body ?? '')).sort((a, b) => String(a.at).localeCompare(String(b.at))).at(-1);
+  return found ? { hash: /^Hash: ([0-9a-f]{12})/m.exec(found.body)?.[1] ?? null, at: found.at } : null;
+}
+
+// verdictOf(issue) → { ok, why }: `issue` is { ref, type, labels, body, notes, moreNotes }; `type` the issue type's name, `notes` its comments as { body, at }, `moreNotes` true when it has more comments than were read.
+// A kind that carries no readiness note passes; a type that could not be read is no (whitelisting-only); a gap passes. Whitelisting-only: an item passes only when its newest acceptance is found at its present hash; no note,
+// a note with no hash, a hash that no longer matches, or notes that could not be read are each no.
+export function verdictOf({ ref, type, labels, body, notes, moreNotes }) {
   if (type === null || type === undefined) return { ok: false, why: `${ref}: its type could not be read` };
   if (!CHECKED_TYPES.includes(type)) return { ok: true };
   if ((labels ?? []).includes(GAP_LABEL)) return { ok: true };
-  if (dor === 'Passed') return { ok: true };
-  if (dor === 'Failed') return { ok: false, why: `${ref}: its readiness check failed` };
-  if (dor === null || dor === undefined) return { ok: false, why: `${ref}: no readiness check recorded` };
-  return { ok: false, why: `${ref}: its readiness check reads "${dor}", not Passed` };
+  if (!Array.isArray(notes)) return { ok: false, why: `${ref}: its notes could not be read` };
+  const accepted = acceptanceOf(notes);
+  if (!accepted) return { ok: false, why: moreNotes ? `${ref}: no acceptance among the notes read; it has more than were read` : `${ref}: its building team has not accepted it` };
+  if (accepted.hash === null) return { ok: false, why: `${ref}: its newest acceptance carries no hash` };
+  const present = itemHash(body);
+  if (accepted.hash !== present) return { ok: false, why: `${ref}: its acceptance is at ${accepted.hash}, its lines are now ${present}` };
+  return { ok: true };
 }
 
 const cut = (text) => (text.length <= DESCRIPTION_MAX ? text : `${text.slice(0, DESCRIPTION_MAX - 1)}…`);
@@ -36,22 +49,20 @@ export function evaluate({ issues, headRef }) {
   if (EXEMPT_HEAD_PREFIXES.some((p) => String(headRef ?? '').startsWith(p))) return { state: 'success', description: 'A release or automated pull request delivers no item' };
   if (!issues || issues.length === 0) return { state: 'success', description: 'Names no issue: the item check is pr-names-issue' };
   const failing = issues.map(verdictOf).filter((v) => !v.ok);
-  if (failing.length === 0) return { state: 'success', description: 'Every item it names has passed its readiness check' };
-  return { state: 'failure', description: cut(`${failing.map((f) => f.why).join('; ')}: run the readiness check (DoR) first`) };
+  if (failing.length === 0) return { state: 'success', description: 'Every item it names is accepted by its building team at its present hash' };
+  return { state: 'failure', description: cut(`${failing.map((f) => f.why).join('; ')}: needs ## Build: accepted`) };
 }
 
 const QUERY = `query($owner:String!,$name:String!,$n:Int!){ repository(owner:$owner,name:$name){ pullRequest(number:$n){ headRefOid headRefName
-  closingIssuesReferences(first:20){ nodes{ number repository{ nameWithOwner } issueType{ name } labels(first:30){ nodes{ name } }
-    issueFieldValues(first:20){ nodes{ ... on IssueFieldSingleSelectValue{ name field{ ... on IssueFieldSingleSelect{ name } } } } } } } } } }`;
-
-export const dorOf = (node) => (node.issueFieldValues?.nodes ?? []).find((v) => v?.field?.name === 'DoR')?.name ?? null;
+  closingIssuesReferences(first:20){ nodes{ number body repository{ nameWithOwner } issueType{ name } labels(first:30){ nodes{ name } }
+    comments(last:100){ totalCount nodes{ createdAt body } } } } } } }`;
 
 export function ghReaders({ repo, number, gh = ghExec }) {
   return {
     pull() {
       const [owner, name] = repo.split('/');
       const p = JSON.parse(gh(['api', 'graphql', '-f', `query=${QUERY}`, '-F', `owner=${owner}`, '-F', `name=${name}`, '-F', `n=${number}`])).data.repository.pullRequest;
-      return { headSha: p.headRefOid, headRef: p.headRefName, issues: p.closingIssuesReferences.nodes.map((n) => ({ ref: `${n.repository.nameWithOwner}#${n.number}`, type: n.issueType?.name ?? null, labels: (n.labels?.nodes ?? []).map((l) => l.name), dor: dorOf(n) })) };
+      return { headSha: p.headRefOid, headRef: p.headRefName, issues: p.closingIssuesReferences.nodes.map((n) => ({ ref: `${n.repository.nameWithOwner}#${n.number}`, type: n.issueType?.name ?? null, labels: (n.labels?.nodes ?? []).map((l) => l.name), body: n.body ?? '', notes: (n.comments?.nodes ?? []).map((c) => ({ body: c.body, at: c.createdAt })), moreNotes: (n.comments?.totalCount ?? 0) > (n.comments?.nodes ?? []).length })) };
     },
   };
 }
