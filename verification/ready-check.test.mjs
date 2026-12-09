@@ -1,70 +1,94 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { CONTEXT, DESCRIPTION_MAX, verdictOf, evaluate, run, dorOf } from '../scripts/ready-check.mjs';
+import { CONTEXT, DESCRIPTION_MAX, acceptanceOf, verdictOf, evaluate, run } from '../scripts/ready-check.mjs';
+import { itemHash } from '../scripts/item-hash.mjs';
 
-// The promise (NXD-Solutions/.github#462, under NXD-Solutions/dna#2494): a pull request naming a Task, Bug or Feature whose DoR field is not *Passed* (empty included) fails a required check
-// that names the readiness check. Fixture reads only: no GitHub call anywhere in this suite. That the workflow does what these say is the run of the workflow on a scratch repository, recorded on the pull request.
-const item = (dor, _stage, n = 7, type = 'Task') => ({ ref: `NXD-Solutions/x#${n}`, type, dor });
+// The promise (NXD-Solutions/.github#468, under NXD-Solutions/dna#2504): the readiness check of a pull request passes only when the item's newest `## Build: accepted` carries the item's present hash, read from its `Hash:` line
+// with anything after the twelve characters ignored. It replaces the read of the DoR field (NXD-Solutions/.github#462). Fixture reads only: no GitHub call anywhere in this suite. That the workflow does what these say is the
+// run of the workflow on a scratch repository, recorded on the pull request.
+const BODY = ['**The need:** x', '**Invariant:** it holds', '- **Guarantee:** one', '  - **Case:** a', '  - **Mutation:** b'].join('\n');
+const H = itemHash(BODY);
+const note = (heading, lines = [], at = '2026-12-09T10:00:00Z') => ({ at, body: [`## ${heading}`, '**From session:** x', ...lines].join('\n') });
+const accepted = (hash = H, at = '2026-12-09T10:00:00Z') => note('Build: accepted', ['**Team:** NXD-Solutions/x', `Hash: ${hash}`, 'Blockers: none'], at);
+const item = (notes, n = 7, type = 'Task', extra = {}) => ({ ref: `NXD-Solutions/x#${n}`, type, body: BODY, notes, ...extra });
 const state = (issues, headRef = 'feature/a') => evaluate({ issues, headRef });
 
-test('Case: a draft pull request closing an item whose DoR field is empty in Backlog fails the check, naming the readiness check', () => {
-  const r = state([item(null, 'Backlog')]);
+test('Case: an item edited after its acceptance fails the check until its building team accepts it again', () => {
+  const edited = item([accepted()], 7, 'Task', { body: `${BODY}\n- **Guarantee:** two` });
+  const r = state([edited]);
   assert.equal(r.state, 'failure');
-  assert.match(r.description, /NXD-Solutions\/x#7: no readiness check recorded/);
-  assert.match(r.description, /readiness check \(DoR\)/);
+  assert.match(r.description, new RegExp(`NXD-Solutions/x#7: its acceptance is at ${H}, its lines are now [0-9a-f]{12}`));
+  assert.match(r.description, /needs ## Build: accepted/);
   assert.ok(r.description.length <= DESCRIPTION_MAX);
+  const again = { ...edited, notes: [accepted(), accepted(itemHash(edited.body), '2026-12-09T12:00:00Z')] };
+  assert.equal(state([again]).state, 'success', 'accepted again at the new hash, the same pull request passes');
 });
 
-test('an item whose check failed, or whose card is Ready with no record, fails too', () => {
-  assert.equal(state([item('Failed', 'Backlog')]).state, 'failure');
-  assert.equal(state([item(null, 'Ready')]).state, 'failure');
+test('Mutation: the check reads no DoR field, and does not pass a stale hash or an item with no acceptance', () => {
+  assert.equal(state([{ ...item([]), dor: 'Passed' }]).state, 'failure', 'a field that reads Passed is not read');
+  assert.equal(state([item([accepted('000000000000')])]).state, 'failure', 'a stale hash');
+  const none = state([item([])]);
+  assert.equal(none.state, 'failure');
+  assert.match(none.description, /NXD-Solutions\/x#7: its building team has not accepted it/);
 });
 
-test('a Passed item lets the pull request pass; one unready item among several fails it and is the one named', () => {
-  assert.equal(state([item('Passed', 'Ready')]).state, 'success');
-  const r = state([item('Passed', 'Ready', 1), item(null, 'Backlog', 2)]);
+test('an acceptance at the present hash passes; one item without it among several fails the pull request and is the one named', () => {
+  assert.equal(state([item([accepted()])]).state, 'success');
+  const r = state([item([accepted()], 1), item([], 2)]);
   assert.equal(r.state, 'failure');
   assert.match(r.description, /#2/);
   assert.doesNotMatch(r.description, /#1:/);
 });
 
-test('Mutation: an item whose field is empty fails whatever its stage, past Ready included', () => {
-  for (const status of ['Backlog', 'Ready', 'In progress', 'In review', 'Landed', 'Done']) assert.equal(state([item(null, status)]).state, 'failure', status);
+test('the newest `## Build: accepted` decides, whatever notes follow it: a review, a question or a later confirmation do not hide it, and an older acceptance does not stand over a newer one', () => {
+  const follows = [accepted(H, '2026-12-09T10:00:00Z'), note('Review: changes requested', [], '2026-12-09T11:00:00Z'), note('Build: question', [], '2026-12-09T12:00:00Z'), note('Intent: confirmed', [`Hash: ${H}`], '2026-12-09T13:00:00Z'), note('Discussion', [], '2026-12-09T14:00:00Z')];
+  assert.equal(state([item(follows)]).state, 'success');
+  assert.equal(state([item([accepted(H, '2026-12-09T10:00:00Z'), accepted('000000000000', '2026-12-09T11:00:00Z')])]).state, 'failure', 'the newer acceptance is at another hash');
+  assert.equal(state([item([accepted('000000000000', '2026-12-09T10:00:00Z'), accepted(H, '2026-12-09T11:00:00Z')])]).state, 'success');
+  assert.equal(acceptanceOf([note('Intent: confirmed', [`Hash: ${H}`])]), null, 'an upstream confirmation is no acceptance');
 });
 
-test('an empty field fails, and a value it does not know is not Passed', () => {
-  assert.equal(state([item(null, null)]).state, 'failure');
-  assert.equal(verdictOf(item('Someday', 'Ready')).ok, false, 'a value it does not know is not Passed');
+test('the hash is the twelve lower-case hex characters, anything after them on the line ignored; one that is no hash is no acceptance (Manager-Assistant-v2#4567)', () => {
+  assert.equal(state([item([note('Build: accepted', [`Hash: ${H} (checked twice)`])])]).state, 'success');
+  assert.match(state([item([note('Build: accepted', ['Hash: ABCDEFABCDEF'])])]).description, /its newest acceptance carries no hash/);
+  assert.match(state([item([note('Build: accepted', ['Hash: abc'])])]).description, /carries no hash/);
+  assert.match(state([item([note('Build: accepted', [])])]).description, /carries no hash/);
+});
+
+test('an item whose notes could not be read fails, and one with more notes than were read says so', () => {
+  assert.match(state([item(undefined)]).description, /its notes could not be read/);
+  assert.match(state([item([], 7, 'Task', { moreNotes: true })]).description, /more than were read/);
+  assert.equal(state([item([accepted()], 7, 'Task', { moreNotes: true })]).state, 'success', 'an acceptance found among the notes read stands');
+});
+
+test('Mutation: an item past Ready with no acceptance fails whatever its card reads: the check reads the note and its hash alone', () => {
+  assert.equal(state([item([], 7, 'Task', { status: 'In progress' })]).state, 'failure');
+  assert.equal(state([item([], 7, 'Task', { status: 'Done' })]).state, 'failure');
 });
 
 test('a pull request naming no issue, and a release or automated one, is not this check\'s', () => {
   assert.equal(state([]).state, 'success');
-  assert.equal(state([item(null, 'Backlog')], 'release/platform-44.2.0').state, 'success');
-  assert.equal(state([item(null, 'Backlog')], 'automated/update-ai-coding-rules').state, 'success');
+  assert.equal(state([item([])], 'release/platform-44.2.0').state, 'success');
+  assert.equal(state([item([])], 'automated/update-ai-coding-rules').state, 'success');
 });
 
-test('a kind that carries no DoR field passes whatever its field and stage read; each kind that does is held', () => {
-  for (const type of ['Spike', 'Decision Request', 'Incident', 'Gap']) assert.equal(state([item(null, 'Backlog', 7, type)]).state, 'success', type);
-  for (const type of ['Task', 'Bug', 'Feature', 'Sub-Feature']) assert.equal(state([item(null, 'Backlog', 7, type)]).state, 'failure', type);
-  assert.equal(state([item(null, 'Backlog', 7, null)]).state, 'failure', 'a type that could not be read is no');
+test('a kind that carries no acceptance passes; each kind that does is held; a type that could not be read is no', () => {
+  for (const type of ['Spike', 'Decision Request', 'Incident', 'Gap']) assert.equal(state([item([], 7, type)]).state, 'success', type);
+  for (const type of ['Task', 'Bug', 'Feature', 'Sub-Feature']) assert.equal(state([item([], 7, type)]).state, 'failure', type);
+  assert.equal(state([item([], 7, null)]).state, 'failure');
+  assert.equal(verdictOf(item([], 7, undefined)).ok, false);
 });
 
 test('a gap issue, typed Task and labelled `gap`, passes; the same Task without the label is held', () => {
-  assert.equal(state([{ ...item(null, 'Done'), labels: ['gap'] }, { ...item(null, 'Backlog', 8), labels: ['gap'] }]).state, 'success');
-  assert.equal(state([{ ...item(null, 'Backlog'), labels: ['bug-ish'] }]).state, 'failure');
-  assert.equal(state([{ ...item(null, 'Backlog'), labels: [] }]).state, 'failure');
-});
-
-test('the reader takes the DoR field out of GitHub\'s answer', () => {
-  const node = { issueFieldValues: { nodes: [{ name: 'Passed', field: { name: 'DoR' } }, { name: 'x', field: { name: 'Other' } }] }, projectItems: { nodes: [{ fieldValueByName: null }, { fieldValueByName: { name: 'Ready' } }] } };
-  assert.equal(dorOf(node), 'Passed');
-  assert.equal(dorOf({ issueFieldValues: { nodes: [] } }), null);
+  assert.equal(state([item([], 7, 'Task', { labels: ['gap'] }), item([], 8, 'Task', { labels: ['gap'] })]).state, 'success');
+  assert.equal(state([item([], 7, 'Task', { labels: ['bug-ish'] })]).state, 'failure');
+  assert.equal(state([item([], 7, 'Task', { labels: [] })]).state, 'failure');
 });
 
 test('a run sets the status on the pull request\'s head and nothing else', async () => {
   const calls = [];
-  const readers = { pull: () => ({ headSha: 'abc123', headRef: 'feature/a', issues: [item(null, 'Backlog')] }) };
+  const readers = { pull: () => ({ headSha: 'abc123', headRef: 'feature/a', issues: [item([])] }) };
   const r = await run({ repo: 'NXD-Solutions/x', number: 5, readers, gh: (args) => { calls.push(args); return ''; } });
   assert.equal(r.state, 'failure');
   assert.equal(calls.length, 1);
@@ -75,6 +99,7 @@ test('a run sets the status on the pull request\'s head and nothing else', async
 test('the workflow files read the API and write one status; the caller is registered for every subscriber', () => {
   const reusable = readFileSync(new URL('../.github/workflows/ready-check-check.yml', import.meta.url), 'utf8');
   assert.match(reusable, /statuses: write/);
+  assert.match(reusable, /issues: read/, 'the notes of an issue are read with the workflow token');
   assert.doesNotMatch(reusable, /pull_request_target|ref: \$\{\{ github\.event\.pull_request\.head/, 'no pull-request code is checked out');
   const caller = readFileSync(new URL('../distributed/ready-check.yml', import.meta.url), 'utf8');
   assert.match(caller, /ready-check-check\.yml@main/);
