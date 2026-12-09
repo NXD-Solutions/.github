@@ -105,3 +105,11 @@ test('the workflow files read the API and write one status; the caller is regist
   const caller = readFileSync(new URL('../distributed/ready-check.yml', import.meta.url), 'utf8');
   assert.match(caller, /ready-check-check\.yml@main/);
 });
+
+test('Mutation: a note counts only when it opens with the heading: a discussion comment quoting it mid-body, or a heading that merely begins with it, is no acceptance', () => {
+  const quoted = { at: '2026-12-09T12:00:00Z', body: ['I read the note again.', '', '## Build: accepted', `Hash: ${H}`].join('\n') };
+  assert.equal(acceptanceOf([quoted]), null, 'quoted below the first line');
+  assert.equal(state([item([quoted])]).state, 'failure');
+  assert.equal(acceptanceOf([{ at: '1', body: `## Build: acceptedly\nHash: ${H}` }]), null, 'a longer word is another heading');
+  assert.equal(state([item([accepted(), quoted])]).state, 'success', 'a quoting comment neither hides nor replaces the real acceptance');
+});

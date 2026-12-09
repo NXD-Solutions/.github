@@ -21,7 +21,7 @@ export const GAP_LABEL = "gap";
 // acceptanceOf(notes) — the newest `## Build: accepted` of an item's notes, by time: { hash, at }, or null. The hash is the twelve lower-case hex characters of its `Hash:` line, anything after them on the line ignored.
 // A note under another heading, a newer one of another kind included (a review, a question), is not read: the acceptance stands through them, and an edit voids it through its hash.
 export function acceptanceOf(notes) {
-  const found = (notes ?? []).filter((n) => /^## Build: accepted(?![w])/m.test(n?.body ?? '')).sort((a, b) => String(a.at).localeCompare(String(b.at))).at(-1);
+  const found = (notes ?? []).filter((n) => /^## Build: accepted(?!\w)/.test(n?.body ?? '')).sort((a, b) => String(a.at).localeCompare(String(b.at))).at(-1);
   return found ? { hash: /^Hash: ([0-9a-f]{12})/m.exec(found.body)?.[1] ?? null, at: found.at } : null;
 }
 
