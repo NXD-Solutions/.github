@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readLinked, scanLinkedBranch } from './pr-names-issue.mjs';
-import { affectedClusters } from './clusters.mjs';
+import { affectedClusters, testedOf } from './clusters.mjs';
 import { missingPasses } from './cluster-record.mjs';
 import { graphAt, historyOf, recordsOn } from './cluster-read.mjs';
 import { standsFailure, parseChecked, parseFindings, headingTargets, sectionDiff } from './review-stands.mjs';
@@ -234,11 +234,12 @@ export function ghReaders({ repo, number, gh = ghExec, sleep = (ms) => new Promi
     async testFailure({ kind, baseRef, headSha, mergeSha }) {
       const runtime = `node${process.env.LANDING_TEST_NODE || '24'}`;
       const fallbackTest = process.env.LANDING_GATE_COMMAND || null;
+      const distributedTested = testedOf(process.env.LANDING_DISTRIBUTED_TESTED);
       const account = process.env.LANDING_TEST_ACCOUNT || 'github-actions[bot]';
       const ref = kind === 'candidate' ? headSha : mergeSha;
       if (!ref) return 'it has no merge result to read: it does not merge cleanly';
-      const graph = graphAt({ gh, repo, ref, runtime, fallbackTest });
-      const baseGraph = kind === 'candidate' ? null : graphAt({ gh, repo, ref: baseRef, runtime, fallbackTest });
+      const graph = graphAt({ gh, repo, ref, runtime, fallbackTest, distributedTested });
+      const baseGraph = kind === 'candidate' ? null : graphAt({ gh, repo, ref: baseRef, runtime, fallbackTest, distributedTested });
       const affected = affectedClusters({ graph, baseGraph, all: kind === 'candidate' });
       const statuses = recordsOn({ gh, repo, shas: historyOf({ gh, repo, base: baseRef, head: headSha }) });
       const missing = missingPasses({ graph, affected, statuses, account });

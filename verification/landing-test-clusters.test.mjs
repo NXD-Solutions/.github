@@ -212,3 +212,13 @@ test('every script the two workflows run is in their sparse-checkout lists, so n
     for (const file of seen) assert.ok(yml.includes(`scripts/${file}`), `${workflow} lacks scripts/${file}`);
   }
 });
+
+test('distributed DNA content is no input to any cluster, unless the repository lists the file as one its tests read (dna#2541)', () => {
+  const before = keys(BASE);
+  for (const path of ['.claude/rules/dna/x.md', '.claude/commands/dna/c.md', '.claude/scripts/s.mjs', '.claude/dna/appendix/a.md', '.claude/settings.json', '.github/PULL_REQUEST_TEMPLATE.md', '.github/workflows/set-landed.yml']) {
+    assert.deepEqual(changed(before, keys({ ...BASE, [path]: 'a sync changed it' })), [], path);
+  }
+  assert.deepEqual(changed(before, keys({ ...BASE, '.github/workflows/landing-test.yml': 'changed' })), ['apps/web', 'packages/lib', 'services/tasks'], 'a caller that runs a test is an input');
+  const tested = (files) => Object.fromEntries(Object.entries(clusterGraph({ ...repoOf(files), runtime: 'node24', distributedTested: ['.claude/scripts/s.mjs'] })).map(([c, g]) => [c, g.key]));
+  assert.deepEqual(changed(tested({ ...BASE, '.claude/scripts/s.mjs': 'one' }), tested({ ...BASE, '.claude/scripts/s.mjs': 'two' })), ['apps/web', 'packages/lib', 'services/tasks'], 'a listed file is an input to every cluster');
+});

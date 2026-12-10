@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
-import { clusterGraph, runOrder, affectedClusters, ROOT } from './clusters.mjs';
+import { clusterGraph, runOrder, affectedClusters, testedOf, ROOT } from './clusters.mjs';
 import { graphAt, historyOf, recordsOn } from './cluster-read.mjs';
 import { report } from './landing-test-report.mjs';
 import { contextOf, describe, passAmong } from './cluster-record.mjs';
@@ -87,14 +87,15 @@ export async function main(env = process.env) {
   const minutes = Number(env.LANDING_TEST_TIMEOUT_MINUTES || 55);
   const cwd = process.cwd();
   const gh = (args) => sh('gh', args);
+  const distributedTested = testedOf(env.LANDING_DISTRIBUTED_TESTED);
   const entries = trackedFiles(cwd);
   const manifests = readManifests(cwd, [ROOT, ...new Set(entries.filter((e) => e.path.endsWith('/package.json')).map((e) => e.path.slice(0, -'/package.json'.length)))]);
-  const graph = clusterGraph({ entries, manifests, runtime, fallbackTest: env.LANDING_GATE_COMMAND || null });
+  const graph = clusterGraph({ entries, manifests, runtime, fallbackTest: env.LANDING_GATE_COMMAND || null, distributedTested });
   // The pull request's base decides what it affects: into the default branch (a candidate's cut) every cluster, into any other branch the clusters whose key differs from the branch's.
   const pull = JSON.parse(gh(['api', `repos/${REPO}/pulls/${PR_NUMBER}`]));
   const defaultBranch = JSON.parse(gh(['api', `repos/${REPO}`])).default_branch;
   const all = pull.base.ref === defaultBranch;
-  const baseGraph = all ? null : graphAt({ gh, repo: REPO, ref: pull.base.ref, runtime, fallbackTest: env.LANDING_GATE_COMMAND || null });
+  const baseGraph = all ? null : graphAt({ gh, repo: REPO, ref: pull.base.ref, runtime, fallbackTest: env.LANDING_GATE_COMMAND || null, distributedTested });
   const affected = affectedClusters({ graph, baseGraph, all });
   const statuses = recordsOn({ gh, repo: REPO, shas: historyOf({ gh, repo: REPO, base: pull.base.ref, head: HEAD_SHA }) });
   const lockfiles = new Set(entries.filter((e) => e.path.endsWith('package-lock.json')).map((e) => path.posix.dirname(e.path)));

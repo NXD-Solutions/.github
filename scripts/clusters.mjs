@@ -28,6 +28,14 @@ export function clusterOfPath(path, clusters) {
 // every file counts, since tests there do read Markdown.
 export const isRootMarkdown = (path) => !path.includes('/') && /\.md$/i.test(path);
 
+// Distributed DNA content is no input to any cluster (NXD-Solutions/dna#2541): the distribution's copy list is the DNA's rules, commands, scripts, appendix and practices under `.claude/`, the
+// settings backfill, the pull request template, and the caller workflows other than the ones that run a test. A sync that changes only these must not rerun every cluster. A file the repository
+// lists in LANDING_DISTRIBUTED_TESTED (one path per line) is read by its tests and is an input to every cluster again.
+const DISTRIBUTED_PREFIXES = ['.claude/rules/', '.claude/commands/', '.claude/scripts/', '.claude/dna/', '.claude/nxd-practices/'];
+const DISTRIBUTED_FILES = ['.claude/settings.json', '.github/PULL_REQUEST_TEMPLATE.md', '.github/workflows/pr-names-issue.yml', '.github/workflows/set-landed.yml', '.github/workflows/review-verdict.yml', '.github/workflows/ready-check.yml'];
+export const isDistributed = (path, tested = []) => !tested.includes(path) && (DISTRIBUTED_FILES.includes(path) || DISTRIBUTED_PREFIXES.some((p) => path.startsWith(p)));
+export const testedOf = (text) => String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+
 const parseJson = (text) => { try { return JSON.parse(text); } catch { return null; } };
 
 // The clusters a cluster uses, read from its manifest: a dependency naming another cluster's package, or a `file:` / `link:` path resolving into another cluster's folder. A manifest that does not
@@ -76,7 +84,7 @@ export const testCommandOf = (manifestText) => {
 };
 
 // The graph of a commit: clusters, what each uses, whether its uses could be read, its test command and its key.
-export function clusterGraph({ entries, manifests, runtime, fallbackTest = null }) {
+export function clusterGraph({ entries, manifests, runtime, fallbackTest = null, distributedTested = [] }) {
   const clusters = findClusters(entries);
   const graph = {};
   for (const folder of clusters) graph[folder] = { ...usesOf(folder, clusters, manifests), test: testCommandOf(manifests[folder]) };
@@ -86,7 +94,7 @@ export function clusterGraph({ entries, manifests, runtime, fallbackTest = null 
   const shared = [];
   for (const e of entries) {
     const owner = clusterOfPath(e.path, clusters);
-    if (isRootMarkdown(e.path)) continue; // no input to any cluster, the one-cluster repository's root included
+    if (isRootMarkdown(e.path) || isDistributed(e.path, distributedTested)) continue; // no input to any cluster, the one-cluster repository's root included
     if (owner !== null) owned[owner].push(e);
     else shared.push(e);
   }
@@ -95,7 +103,7 @@ export function clusterGraph({ entries, manifests, runtime, fallbackTest = null 
     const closure = closureOf(folder, graph);
     const unreadable = closure.some((f) => graph[f].unreadable);
     // An unreadable manifest or dependency: the key holds every file, so any change reruns the cluster.
-    const files = unreadable ? entries.filter((e) => !isRootMarkdown(e.path)) : [...closure.flatMap((f) => owned[f]), ...shared];
+    const files = unreadable ? entries.filter((e) => !isRootMarkdown(e.path) && !isDistributed(e.path, distributedTested)) : [...closure.flatMap((f) => owned[f]), ...shared];
     const text = [`test:${graph[folder].test ?? ''}`, `runtime:${runtime}`, `unreadable:${unreadable}`, ...files.map(line).sort()].join('\n');
     graph[folder].key = createHash('sha256').update(text).digest('hex').slice(0, 20);
     graph[folder].closure = closure;

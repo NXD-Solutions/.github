@@ -116,5 +116,6 @@ jobs:
           LANDING_TEST_NODE: ${{ inputs.node_version }}
           LANDING_TEST_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
           LANDING_GATE_COMMAND: ${{ vars.LANDING_GATE_COMMAND }}
+          LANDING_DISTRIBUTED_TESTED: ${{ vars.LANDING_DISTRIBUTED_TESTED }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: node ../.github-landing-test/scripts/landing-test.mjs
