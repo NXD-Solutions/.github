@@ -3,16 +3,15 @@ name: Landing Test
 # Meant for every repo that has a landing branch (`landed/<name>`): copied byte for byte from `distributed/` in NXD-Solutions/.github. It is not a workflow of that repo.
 # Never edit it in a subscriber: the next copy overwrites it. The test itself is `landing-test-check.yml` in NXD-Solutions/.github.
 #
-# It tests the clusters a pull request affects, for every pull request into a branch other than the default branch (a sub-feature into its feature, a feature into `landed/*`): each cluster
-# is a folder with its own build manifest, and a cluster whose input key already has a pass is not tested again (NXD-Solutions/dna#2513). The runner is the repository variable
+# It tests the clusters a pull request affects, for every pull request into a branch other than the default branch (a sub-feature into its feature, a feature into `landed/*`) and for a
+# candidate's into the default branch, whose plan lists every cluster: each cluster is a folder with its own build manifest, and a cluster whose input key already has a pass is not tested
+# again (NXD-Solutions/dna#2513). The runner is the repository variable
 # LANDING_TEST_RUNNER (a self-hosted runner's label, default `ubuntu-latest`), the runtime version LANDING_TEST_NODE (default 24: it is part of every key), a cluster's limit
 # LANDING_TEST_TIMEOUT_MINUTES (default 55). A repository with no manifest below its root runs its LANDING_GATE_COMMAND as the one cluster.
 # A dispatch for one pull request, with a cluster named, tests that cluster again whatever stands: the only way a session sets a cluster back to pending, since a session's own token
 # can write no record admission reads.
 on:
   pull_request:
-    branches-ignore:
-      - main
     types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
     inputs:
@@ -27,8 +26,9 @@ on:
 
 jobs:
   landing-test:
-    # A pull request from a fork is never tested here: the job runs the pull request's code. The reusable job checks it again from the API.
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
+    # A pull request from a fork is never tested here: the job runs the pull request's code. The reusable job checks it again from the API. A pull request into the default branch is tested
+    # only when it is a candidate's (`candidate/**`): an ordinary one is a feature branch's, whose Tasks were tested on their way in.
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.base.ref != github.event.repository.default_branch || startsWith(github.head_ref, 'candidate/'))) }}
     # statuses: write is what records a cluster's result on the head; the pull request is read for its head and its commits. No other grant.
     permissions:
       contents: read

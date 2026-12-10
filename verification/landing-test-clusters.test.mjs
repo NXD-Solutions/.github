@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { findClusters, clusterGraph, usesOf, runOrder, isRootMarkdown, ROOT } from '../scripts/clusters.mjs';
 import { describe, parse, passAmong, contextOf, DESCRIPTION_MAX } from '../scripts/cluster-record.mjs';
@@ -191,4 +192,23 @@ test('the plan shows every cluster to run as pending before the first starts, a 
   assert.deepEqual(words('services/tasks'), ['pending', 'running', 'passed@7s']);
   const firstRunning = r.posted.findIndex((s) => s.description.startsWith('running'));
   assert.ok(r.posted.slice(0, firstRunning).filter((s) => s.description.startsWith('pending')).length === 3, 'all three clusters to run read pending first');
+});
+
+test('a cluster the pull request does not affect is neither run nor recorded, and one named for a rerun runs whatever it affects', () => {
+  const graph = graphOf(BASE);
+  const plan = (extra) => planOf({ graph, statuses: [], account: ACCOUNT, ...extra }).map((p) => `${p.cluster}:${p.action}`);
+  assert.deepEqual(plan({ affected: ['packages/lib'] }), ['packages/lib:run', 'apps/web:unaffected', 'services/tasks:unaffected'].sort((a, b) => a.localeCompare(b)).sort((a) => (a.startsWith('packages/lib') ? -1 : 0)));
+  assert.ok(plan({ affected: [], forced: ['services/tasks'] }).includes('services/tasks:run'));
+});
+
+test('every script the two workflows run is in their sparse-checkout lists, so no run fails on an import that was never fetched', () => {
+  for (const [workflow, entry] of [['landing-test-check.yml', 'landing-test.mjs'], ['landing-admission-check.yml', 'landing-admission.mjs']]) {
+    const yml = readFileSync(new URL(`../.github/workflows/${workflow}`, import.meta.url), 'utf8');
+    const seen = new Set([entry]); const queue = [entry];
+    while (queue.length > 0) {
+      const file = queue.shift();
+      for (const m of readFileSync(new URL(`../scripts/${file}`, import.meta.url), 'utf8').matchAll(/from '\.\/([\w.-]+\.mjs)'/g)) if (!seen.has(m[1])) { seen.add(m[1]); queue.push(m[1]); }
+    }
+    for (const file of seen) assert.ok(yml.includes(`scripts/${file}`), `${workflow} lacks scripts/${file}`);
+  }
 });

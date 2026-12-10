@@ -84,6 +84,7 @@ jobs:
             scripts/landing-test.mjs
             scripts/clusters.mjs
             scripts/cluster-record.mjs
+            scripts/cluster-read.mjs
           sparse-checkout-cone-mode: false
 
       # A fresh checkout of the pull request's own head: a file left out of the pull request is absent from the test, so it fails; a developer's working copy never counts.

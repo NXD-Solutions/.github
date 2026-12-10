@@ -6,13 +6,16 @@ import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
-import { clusterGraph, runOrder, ROOT } from './clusters.mjs';
+import { clusterGraph, runOrder, affectedClusters, ROOT } from './clusters.mjs';
+import { graphAt, historyOf, recordsOn } from './cluster-read.mjs';
 import { contextOf, describe, passAmong } from './cluster-record.mjs';
 
 // What a run does with each cluster, in the order it will be handled: skip (a pass stands at its key), notest, or run. `forced` clusters run whatever stands.
-export function planOf({ graph, statuses, account, forced = [] }) {
+export function planOf({ graph, statuses, account, forced = [], affected = null }) {
   return runOrder(graph).map((cluster) => {
     const { key, test } = graph[cluster];
+    // A cluster the pull request does not affect is neither run nor recorded: its key is the branch's, and the branch's own test stands for it.
+    if (affected !== null && !affected.includes(cluster) && !forced.includes(cluster)) return { cluster, key, action: 'unaffected' };
     if (forced.includes(cluster)) return { cluster, key, action: test === null ? 'notest' : 'run' };
     if (passAmong(statuses, { cluster, key, account })) return { cluster, key, action: 'skip' };
     return { cluster, key, action: test === null ? 'notest' : 'run' };
@@ -20,8 +23,8 @@ export function planOf({ graph, statuses, account, forced = [] }) {
 }
 
 // run({ graph, statuses, account, head, io }) → { plan, results }. io: { post(status), test(cluster) → { ok, seconds }, log(line) }; the status is { context, state, description }.
-export async function runClusters({ graph, statuses, account, forced = [], io }) {
-  const plan = planOf({ graph, statuses, account, forced });
+export async function runClusters({ graph, statuses, account, forced = [], affected = null, io }) {
+  const plan = planOf({ graph, statuses, account, forced, affected });
   const results = {};
   const post = (cluster, fields) => io.post({ context: contextOf(cluster), ...describe({ key: graph[cluster].key, ...fields }) });
   for (const p of plan) {
@@ -48,7 +51,6 @@ export async function runClusters({ graph, statuses, account, forced = [], io })
 // ---- the edge: git, gh and npm. Nothing below is reached by the suite's fixtures.
 
 const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'], ...opts }).trim();
-const jsonLines = (text) => String(text).split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
 // Every tracked file of the checkout and its git object id; `-z` keeps a path with a space whole.
 export function trackedFiles(cwd) {
@@ -87,8 +89,13 @@ export async function main(env = process.env) {
   const entries = trackedFiles(cwd);
   const manifests = readManifests(cwd, [ROOT, ...new Set(entries.filter((e) => e.path.endsWith('/package.json')).map((e) => e.path.slice(0, -'/package.json'.length)))]);
   const graph = clusterGraph({ entries, manifests, runtime, fallbackTest: env.LANDING_GATE_COMMAND || null });
-  const shas = [...new Set([...jsonLines(gh(['api', '--paginate', `repos/${REPO}/pulls/${PR_NUMBER}/commits?per_page=100`, '--jq', '.[]|{sha}|tojson'])).map((c) => c.sha), HEAD_SHA])];
-  const statuses = shas.flatMap((sha) => jsonLines(gh(['api', '--paginate', `repos/${REPO}/commits/${sha}/statuses?per_page=100`, '--jq', '.[]|{id,context,state,description,creator:.creator.login}|tojson'])));
+  // The pull request's base decides what it affects: into the default branch (a candidate's cut) every cluster, into any other branch the clusters whose key differs from the branch's.
+  const pull = JSON.parse(gh(['api', `repos/${REPO}/pulls/${PR_NUMBER}`]));
+  const defaultBranch = JSON.parse(gh(['api', `repos/${REPO}`])).default_branch;
+  const all = pull.base.ref === defaultBranch;
+  const baseGraph = all ? null : graphAt({ gh, repo: REPO, ref: pull.base.ref, runtime, fallbackTest: env.LANDING_GATE_COMMAND || null });
+  const affected = affectedClusters({ graph, baseGraph, all });
+  const statuses = recordsOn({ gh, repo: REPO, shas: historyOf({ gh, repo: REPO, base: pull.base.ref, head: HEAD_SHA }) });
   const lockfiles = new Set(entries.filter((e) => e.path.endsWith('package-lock.json')).map((e) => path.posix.dirname(e.path)));
   const io = {
     running: null,
@@ -106,7 +113,7 @@ export async function main(env = process.env) {
   // A cancelled job (a newer commit) ends the cluster that was running as `did not finish`, never leaves it `running`.
   const unfinished = () => { if (io.running) { try { io.post({ context: contextOf(io.running), ...describe({ result: 'unfinished', key: graph[io.running].key }) }); } catch { /* the run is ending */ } } process.exit(1); };
   process.on('SIGTERM', unfinished); process.on('SIGINT', unfinished);
-  const { results } = await runClusters({ graph, statuses, account, forced: String(FORCE_CLUSTERS ?? '').split(',').map((s) => s.trim()).filter(Boolean), io });
+  const { results } = await runClusters({ graph, statuses, account, affected, forced: String(FORCE_CLUSTERS ?? '').split(',').map((s) => s.trim()).filter(Boolean), io });
   if (Object.values(results).some((r) => r === 'failed' || r === 'notrun')) process.exitCode = 1;
 }
 

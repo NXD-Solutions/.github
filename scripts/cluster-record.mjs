@@ -47,3 +47,9 @@ export function passAmong(statuses, { cluster, key, account }) {
   const newest = records.reduce((a, b) => (b.id > a.id ? b : a));
   return ['passed', 'notest'].includes(newest.result);
 }
+
+// The clusters in `affected` that lack a pass at their present key, as sentences. A cluster with no test has nothing to pass and is satisfied; one whose uses could not be read is held to
+// its key all the same (that key holds the whole repository).
+export function missingPasses({ graph, affected, statuses, account }) {
+  return affected.filter((c) => graph[c].test !== null && !passAmong(statuses, { cluster: c, key: graph[c].key, account }));
+}

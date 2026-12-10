@@ -115,3 +115,9 @@ export function runOrder(graph) {
   for (const folder of Object.keys(graph).sort()) visit(folder);
   return order;
 }
+
+// The clusters a pull request affects: those whose key differs from the key the same cluster has on the branch it merges into, or that the branch lacks. A move into the default branch
+// affects every cluster (`all`): its plan lists them all, and only the ones without a pass run (NXD-Solutions/dna#2513).
+export function affectedClusters({ graph, baseGraph, all = false }) {
+  return Object.keys(graph).filter((c) => all || baseGraph?.[c] === undefined || baseGraph[c].key !== graph[c].key).sort();
+}
