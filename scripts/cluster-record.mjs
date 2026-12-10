@@ -41,8 +41,11 @@ export function parse(status) {
 // Is there a pass for this cluster at this key among the statuses of a pull request's commits? Each status is { id, context, state, description, creator }. Only the workflow's own account
 // is read. The NEWEST record at the key decides, over every commit: a pass is `passed` or `no test`, and a later `running`, `failed` or `pending` (a rerun, or a cluster set back to
 // pending) at the same key means it no longer stands, so a rerun that is asked for really runs.
+// The accounts whose records are read: one name, or several separated by commas (the workflow's bot, and the login a session's own machine records as). The first is the one a run writes as.
+export const accountsOf = (account) => (Array.isArray(account) ? account : String(account ?? '').split(',')).map((a) => a.trim()).filter(Boolean);
+
 export function passAmong(statuses, { cluster, key, account }) {
-  const records = (statuses ?? []).map((s) => parse(s)).filter((r) => r !== null && r.cluster === cluster && r.key === key && r.creator === account);
+  const records = (statuses ?? []).map((s) => parse(s)).filter((r) => r !== null && r.cluster === cluster && r.key === key && accountsOf(account).includes(r.creator));
   if (records.length === 0) return false;
   const newest = records.reduce((a, b) => (b.id > a.id ? b : a));
   return ['passed', 'notest'].includes(newest.result);

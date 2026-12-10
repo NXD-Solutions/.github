@@ -248,6 +248,7 @@ export function ghReaders({ repo, number, gh = ghExec, sleep = (ms) => new Promi
       const runtime = `node${process.env.LANDING_TEST_NODE || '24'}`;
       const fallbackTest = process.env.LANDING_GATE_COMMAND || null;
       const distributedTested = testedOf(process.env.LANDING_DISTRIBUTED_TESTED);
+      // One account, or several separated by commas: the workflow's bot, and the login the sessions' own machines record as (a repository variable names them).
       const account = process.env.LANDING_TEST_ACCOUNT || 'github-actions[bot]';
       const ref = kind === 'candidate' ? headSha : mergeSha;
       if (!ref) return 'it has no merge result to read: it does not merge cleanly';
