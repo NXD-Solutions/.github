@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { findClusters, clusterGraph, usesOf, runOrder, isRootMarkdown, ROOT } from '../scripts/clusters.mjs';
+import { EVERY_SUBSCRIBER } from '../scripts/caller-workflows.mjs';
+import { isDistributed, findClusters, clusterGraph, usesOf, runOrder, isRootMarkdown, ROOT } from '../scripts/clusters.mjs';
 import { describe, parse, passAmong, contextOf, DESCRIPTION_MAX } from '../scripts/cluster-record.mjs';
 import { planOf, runClusters } from '../scripts/landing-test.mjs';
 
@@ -221,4 +222,17 @@ test('distributed DNA content is no input to any cluster, unless the repository 
   assert.deepEqual(changed(before, keys({ ...BASE, '.github/workflows/landing-test.yml': 'changed' })), ['apps/web', 'packages/lib', 'services/tasks'], 'a caller that runs a test is an input');
   const tested = (files) => Object.fromEntries(Object.entries(clusterGraph({ ...repoOf(files), runtime: 'node24', distributedTested: ['.claude/scripts/s.mjs'] })).map(([c, g]) => [c, g.key]));
   assert.deepEqual(changed(tested({ ...BASE, '.claude/scripts/s.mjs': 'one' }), tested({ ...BASE, '.claude/scripts/s.mjs': 'two' })), ['apps/web', 'packages/lib', 'services/tasks'], 'a listed file is an input to every cluster');
+});
+
+// One truth for the copy list (dna#2541): its home is the distribution workflow and the caller list, so this fails when the key's list and theirs differ.
+test('the key\'s list of distributed content is the distribution\'s own: every .claude root the workflow copies into, and every caller it ships, is on it, and nothing else is', () => {
+  const yml = readFileSync(new URL('../.github/workflows/distribute-claude-config.yml', import.meta.url), 'utf8');
+  const roots = new Set([...yml.matchAll(/rsync -a[^\n]*? subscriber\/\.claude\/([a-z-]+)\//g)].map((m) => m[1]));
+  assert.deepEqual([...roots].sort(), ['commands', 'dna', 'nxd-practices', 'rules', 'scripts'], 'the workflow copies into other .claude roots than the key ignores');
+  for (const root of roots) assert.equal(isDistributed(`.claude/${root}/x/y.md`), true, root);
+  assert.equal(isDistributed('.claude/other/y.md'), false, 'a .claude root the distribution does not copy into stays an input');
+  for (const file of EVERY_SUBSCRIBER) assert.equal(isDistributed(`.github/workflows/${file}`), true, file);
+  for (const file of ['.claude/settings.json', '.github/PULL_REQUEST_TEMPLATE.md']) { assert.ok(yml.includes(file), `the workflow no longer ships ${file}`); assert.equal(isDistributed(file), true, file); }
+  assert.equal(isDistributed('.github/workflows/landing-gate.yml'), false);
+  assert.equal(isDistributed('.github/workflows/ci.yml'), false);
 });
