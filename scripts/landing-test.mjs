@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { clusterGraph, runOrder, affectedClusters, testedOf, ROOT } from './clusters.mjs';
 import { graphAt, historyOf, recordsOn } from './cluster-read.mjs';
 import { report } from './landing-test-report.mjs';
-import { contextOf, describe, passAmong } from './cluster-record.mjs';
+import { accountsOf, contextOf, describe, passAmong } from './cluster-record.mjs';
 
 // What a run does with each cluster, in the order it will be handled: skip (a pass stands at its key), notest, or run. `forced` clusters run whatever stands.
 export function planOf({ graph, statuses, account, forced = [], affected = null }) {
@@ -82,7 +82,9 @@ function testNpm(cwd, folder, { install, minutes }) {
 
 export async function main(env = process.env) {
   const { REPO, PR_NUMBER, HEAD_SHA, FORCE_CLUSTERS, RUN_URL } = env;
-  const account = env.LANDING_TEST_ACCOUNT || 'github-actions[bot]';
+  // The accounts whose passes are read (`LANDING_TEST_ACCOUNT`, comma separated), and the one this run records as: the workflow's bot, or on a session's own machine the person's login.
+  const account = accountsOf(env.LANDING_TEST_ACCOUNT || 'github-actions[bot]');
+  const poster = env.LANDING_TEST_POSTER || account[0];
   const runtime = `node${env.LANDING_TEST_NODE || '24'}`;
   const minutes = Number(env.LANDING_TEST_TIMEOUT_MINUTES || 55);
   const cwd = process.cwd();
@@ -104,7 +106,7 @@ export async function main(env = process.env) {
   const io = {
     running: null,
     log: (line) => console.log(line),
-    post: (status) => { own.push({ ...status, creator: account, id: Number.MAX_SAFE_INTEGER - 1000000 + own.length }); return gh(['api', '-X', 'POST', `repos/${REPO}/statuses/${HEAD_SHA}`, '-f', `state=${status.state}`, '-f', `context=${status.context}`, '-f', `description=${status.description}`, ...(RUN_URL ? ['-f', `target_url=${RUN_URL}`] : [])]); },
+    post: (status) => { own.push({ ...status, creator: poster, id: Number.MAX_SAFE_INTEGER - 1000000 + own.length }); return gh(['api', '-X', 'POST', `repos/${REPO}/statuses/${HEAD_SHA}`, '-f', `state=${status.state}`, '-f', `context=${status.context}`, '-f', `description=${status.description}`, ...(RUN_URL ? ['-f', `target_url=${RUN_URL}`] : [])]); },
     test: (cluster) => {
       const command = graph[cluster].test;
       // A repository with no manifest at all runs its own full test command, from the root, in its own shell.
