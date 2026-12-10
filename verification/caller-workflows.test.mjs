@@ -18,7 +18,7 @@ const OTHER = 'NXD-Solutions/without';
 const registry = (flag) => ({ 'distribute-caller-workflows': flag, overrides: { [MARKED]: { 'landing-gate': true } } });
 
 test('a marked repository gets the set-landed, review-verdict, landing-gate and landing-admission callers beside the other caller while the global flag is true', () => {
-  assert.deepEqual(callers({ registry: registry(true), repo: MARKED }), ['pr-names-issue.yml', 'set-landed.yml', 'review-verdict.yml', 'ready-check.yml', 'landing-gate.yml', 'landing-admission.yml']);
+  assert.deepEqual(callers({ registry: registry(true), repo: MARKED }), ['pr-names-issue.yml', 'set-landed.yml', 'review-verdict.yml', 'ready-check.yml', 'landing-gate.yml', 'landing-admission.yml', 'landing-test.yml']);
 });
 
 test('a marked repository gets no caller while the global flag is false, since no workflow file can be pushed', () => {
@@ -55,7 +55,7 @@ test('the command line prints one file name per line, and nothing when none is c
   const dir = mkdtempSync(join(tmpdir(), 'callers-'));
   const file = join(dir, 'registry.json');
   const run = (r, repo) => { writeFileSync(file, JSON.stringify(r)); return execFileSync('node', [new URL('../scripts/caller-workflows.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), '--registry', file, '--workflow-scope', 'present', '--repo', repo], { encoding: 'utf8' }); };
-  assert.equal(run(registry(true), MARKED), 'pr-names-issue.yml\nset-landed.yml\nreview-verdict.yml\nready-check.yml\nlanding-gate.yml\nlanding-admission.yml\n');
+  assert.equal(run(registry(true), MARKED), 'pr-names-issue.yml\nset-landed.yml\nreview-verdict.yml\nready-check.yml\nlanding-gate.yml\nlanding-admission.yml\nlanding-test.yml\n');
   assert.equal(run(registry(false), MARKED), '');
 });
 

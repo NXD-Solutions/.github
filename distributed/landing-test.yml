@@ -1,0 +1,45 @@
+name: Landing Test
+
+# Meant for every repo that has a landing branch (`landed/<name>`): copied byte for byte from `distributed/` in NXD-Solutions/.github. It is not a workflow of that repo.
+# Never edit it in a subscriber: the next copy overwrites it. The test itself is `landing-test-check.yml` in NXD-Solutions/.github.
+#
+# It tests the clusters a pull request affects, for every pull request into a branch other than the default branch (a sub-feature into its feature, a feature into `landed/*`): each cluster
+# is a folder with its own build manifest, and a cluster whose input key already has a pass is not tested again (NXD-Solutions/dna#2513). The runner is the repository variable
+# LANDING_TEST_RUNNER (a self-hosted runner's label, default `ubuntu-latest`), the runtime version LANDING_TEST_NODE (default 24: it is part of every key), a cluster's limit
+# LANDING_TEST_TIMEOUT_MINUTES (default 55). A repository with no manifest below its root runs its LANDING_GATE_COMMAND as the one cluster.
+# A dispatch for one pull request, with a cluster named, tests that cluster again whatever stands: the only way a session sets a cluster back to pending, since a session's own token
+# can write no record admission reads.
+on:
+  pull_request:
+    branches-ignore:
+      - main
+    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      number:
+        description: The pull request to test
+        required: true
+        type: string
+      cluster:
+        description: A cluster to test again whatever stands (a folder; several separated by commas); empty tests the pending ones
+        required: false
+        type: string
+
+jobs:
+  landing-test:
+    # A pull request from a fork is never tested here: the job runs the pull request's code. The reusable job checks it again from the API.
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
+    # statuses: write is what records a cluster's result on the head; the pull request is read for its head and its commits. No other grant.
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    uses: NXD-Solutions/.github/.github/workflows/landing-test-check.yml@main
+    with:
+      number: ${{ github.event.pull_request.number || inputs.number }}
+      sha: ${{ github.event.pull_request.head.sha || '' }}
+      force: ${{ inputs.cluster || '' }}
+      runs_on: ${{ vars.LANDING_TEST_RUNNER || 'ubuntu-latest' }}
+      node_version: ${{ vars.LANDING_TEST_NODE || '24' }}
+      timeout_minutes: ${{ vars.LANDING_TEST_TIMEOUT_MINUTES || '55' }}
+    secrets: inherit

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 // The callers every subscriber receives while the registry's global flag is true: the PR names its issue, the merged work is settled (`set-landed.yml`: every Feature has a branch, so every repository has use for it; NXD-Solutions/dna#2260), and a pull request into the default branch is held while a review's request for changes is the latest word on it (`review-verdict.yml`: every repository merges into `main`; NXD-Solutions/dna#2475).
 export const EVERY_SUBSCRIBER = ['pr-names-issue.yml', 'set-landed.yml', 'review-verdict.yml', 'ready-check.yml'];
 // The callers only a repository the registry marks `landing-gate: true` receives, because only a repository with a landing branch has use for them: the full test's gate and the admission of a pull request into the landing branch.
-export const MARKED_ONLY = [{ key: 'landing-gate', file: 'landing-gate.yml' }, { key: 'landing-gate', file: 'landing-admission.yml' }];
+export const MARKED_ONLY = [{ key: 'landing-gate', file: 'landing-gate.yml' }, { key: 'landing-gate', file: 'landing-admission.yml' }, { key: 'landing-gate', file: 'landing-test.yml' }];
 
 // Returns the file names (under `distributed/`) the repository receives, in a fixed order.
 // Nothing is copied while `distribute-caller-workflows` is not true, marked or not: a push of a workflow file needs the `workflow` scope on REPOS_PAT,

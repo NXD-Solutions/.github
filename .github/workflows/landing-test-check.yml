@@ -1,0 +1,118 @@
+name: Landing Test Check
+
+# The test of a pull request's clusters (NXD-Solutions/.github#467, NXD-Solutions/dna#2513): on the pull request's own head in a fresh checkout, it finds the clusters (each folder with its
+# own build manifest), computes each one's input key, skips every cluster that already has a pass at its key among the pull request's commits, and tests the rest. Each cluster's result is
+# one commit status, `landing-test/<cluster>`, whose description holds the key, the state and the wall time. Only this job writes them, as the workflow's own account, and admission reads a
+# record only from that account, so no session can record a pass: a session can only dispatch this workflow for one cluster, which reruns it.
+# It RUNS the pull request's code (that is a test), so it runs only for a pull request from a branch of this same repository, never a fork's, and on the runner the repository names
+# (LANDING_TEST_RUNNER: a self-hosted runner on a team machine, or `ubuntu-latest`). The scripts come from this repository's own ref, never from the pull request.
+on:
+  workflow_call:
+    inputs:
+      # The pull request to test.
+      number:
+        type: string
+        required: true
+      # Its head, in full; empty (a dispatch) reads it from the pull request.
+      sha:
+        type: string
+        default: ''
+      # A cluster to test again whatever stands (one folder, or several separated by commas): the dispatch's one lever, which is how a cluster is "set back to pending".
+      force:
+        type: string
+        default: ''
+      runs_on:
+        type: string
+        default: 'ubuntu-latest'
+      # The runtime version every key holds (the caller passes the repository variable LANDING_TEST_NODE).
+      node_version:
+        type: string
+        default: '24'
+      # A cluster's own time limit, in minutes (LANDING_TEST_TIMEOUT_MINUTES).
+      timeout_minutes:
+        type: string
+        default: '55'
+      # Where the scripts are read from. The distributed caller never passes it, so every repo reads `main`; a test run on a scratch repository names a branch of this repo.
+      script_ref:
+        type: string
+        default: main
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+# gh sends no usage data (NXD-Solutions/dna:nxd-practices/appendix/technology-admission/gh/gh-2.99.md).
+env:
+  GH_TELEMETRY: "false"
+
+# One run per pull request, the newest commit's: a new commit cancels the run in progress, and the cancelled cluster is recorded `did not finish` by the script's own signal handler.
+concurrency:
+  group: landing-test-${{ github.repository }}-${{ inputs.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test
+    runs-on: ${{ inputs.runs_on }}
+    # A ceiling above any one cluster's limit: a run of several clusters is the sum of its clusters, not one of them.
+    timeout-minutes: 240
+    steps:
+      - name: Read the pull request's head
+        id: pull
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ inputs.number }}
+          GIVEN: ${{ inputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r head same <<<"$(gh api "repos/${REPO}/pulls/${NUMBER}" --jq '[.head.sha, (.head.repo.full_name == .base.repo.full_name)] | @tsv')"
+          if [ -n "${GIVEN}" ] && [ "${GIVEN}" != "${head}" ]; then echo "the pull request's head moved (${head}); this run is for ${GIVEN}: nothing tested"; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "${same}" != "true" ]; then echo "the pull request is from a fork: its code is never run here"; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "run=true" >> "$GITHUB_OUTPUT"; echo "head=${head}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout .github (for the scripts)
+        if: steps.pull.outputs.run == 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: NXD-Solutions/.github
+          ref: ${{ inputs.script_ref }}
+          path: .github-landing-test
+          sparse-checkout: |
+            scripts/landing-test.mjs
+            scripts/clusters.mjs
+            scripts/cluster-record.mjs
+          sparse-checkout-cone-mode: false
+
+      # A fresh checkout of the pull request's own head: a file left out of the pull request is absent from the test, so it fails; a developer's working copy never counts.
+      - name: Checkout the pull request's head, fresh
+        if: steps.pull.outputs.run == 'true'
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.pull.outputs.head }}
+          path: pr
+          clean: true
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        if: steps.pull.outputs.run == 'true'
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Test the clusters, record each result
+        if: steps.pull.outputs.run == 'true'
+        working-directory: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.number }}
+          HEAD_SHA: ${{ steps.pull.outputs.head }}
+          FORCE_CLUSTERS: ${{ inputs.force }}
+          LANDING_TEST_NODE: ${{ inputs.node_version }}
+          LANDING_TEST_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+          LANDING_GATE_COMMAND: ${{ vars.LANDING_GATE_COMMAND }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node ../.github-landing-test/scripts/landing-test.mjs
