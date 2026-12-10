@@ -236,8 +236,10 @@ export function ghReaders({ repo, number, gh = ghExec, sleep = (ms) => new Promi
       for (const { path: file, headings } of targets) if (changed.has(file)) sections[file] = sectionDiff(text(earlierHead, file), text(headSha, file), headings);
       return { ancestor: true, commits, files, sections };
     },
-    // Whether the repository has adopted the landing test: its caller is on the default branch. A read that fails throws, and the run refuses on it.
+    // Whether the repository has adopted the landing test (NXD-Solutions/.github#480): it names the accounts whose passes are read (the variable LANDING_TEST_ACCOUNT, which a run on a session's own machine
+    // needs, so no workflow runs on GitHub's machines), or its caller is on the default branch. A read that fails throws, and the run refuses on it.
     async adopted({ defaultBranch }) {
+      if ((process.env.LANDING_TEST_ACCOUNT ?? '').trim() !== '') return true;
       try { gh(['api', `repos/${repo}/contents/.github/workflows/landing-test.yml?ref=${encodeURIComponent(defaultBranch)}`, '--jq', '.path']); return true; } catch (e) {
         if (/Not Found|404/.test(String(e?.message ?? e))) return false;
         throw e;
