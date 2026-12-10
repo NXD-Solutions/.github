@@ -92,12 +92,12 @@ export async function main(env = process.env) {
   const distributedTested = testedOf(env.LANDING_DISTRIBUTED_TESTED);
   const entries = trackedFiles(cwd);
   const manifests = readManifests(cwd, [ROOT, ...new Set(entries.filter((e) => e.path.endsWith('/package.json')).map((e) => e.path.slice(0, -'/package.json'.length)))]);
-  const graph = clusterGraph({ entries, manifests, runtime, fallbackTest: env.LANDING_GATE_COMMAND || null, distributedTested });
+  const graph = clusterGraph({ entries, manifests, runtime, distributedTested });
   // The pull request's base decides what it affects: into the default branch (a candidate's cut) every cluster, into any other branch the clusters whose key differs from the branch's.
   const pull = JSON.parse(gh(['api', `repos/${REPO}/pulls/${PR_NUMBER}`]));
   const defaultBranch = JSON.parse(gh(['api', `repos/${REPO}`])).default_branch;
   const all = pull.base.ref === defaultBranch;
-  const baseGraph = all ? null : graphAt({ gh, repo: REPO, ref: pull.base.ref, runtime, fallbackTest: env.LANDING_GATE_COMMAND || null, distributedTested });
+  const baseGraph = all ? null : graphAt({ gh, repo: REPO, ref: pull.base.ref, runtime, distributedTested });
   const affected = affectedClusters({ graph, baseGraph, all });
   const statuses = recordsOn({ gh, repo: REPO, shas: historyOf({ gh, repo: REPO, base: pull.base.ref, head: HEAD_SHA }) });
   const lockfiles = new Set(entries.filter((e) => e.path.endsWith('package-lock.json')).map((e) => path.posix.dirname(e.path)));
@@ -108,11 +108,6 @@ export async function main(env = process.env) {
     log: (line) => console.log(line),
     post: (status) => { own.push({ ...status, creator: poster, id: Number.MAX_SAFE_INTEGER - 1000000 + own.length }); return gh(['api', '-X', 'POST', `repos/${REPO}/statuses/${HEAD_SHA}`, '-f', `state=${status.state}`, '-f', `context=${status.context}`, '-f', `description=${status.description}`, ...(RUN_URL ? ['-f', `target_url=${RUN_URL}`] : [])]); },
     test: (cluster) => {
-      const command = graph[cluster].test;
-      // A repository with no manifest at all runs its own full test command, from the root, in its own shell.
-      if (cluster === ROOT && !manifests[ROOT]) {
-        return new Promise((resolve) => { const t = Date.now(); const c = spawn(command, { shell: true, stdio: 'inherit' }); c.on('exit', (code) => resolve({ ok: code === 0, seconds: (Date.now() - t) / 1000 })); c.on('error', () => resolve({ ok: false, seconds: (Date.now() - t) / 1000 })); });
-      }
       return testNpm(cwd, cluster, { install: lockfiles.has(cluster === ROOT ? '.' : cluster) ? ['ci', '--no-audit', '--no-fund'] : ['install', '--no-audit', '--no-fund'], minutes });
     },
   };

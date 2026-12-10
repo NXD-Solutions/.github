@@ -11,7 +11,7 @@ const lines = (text) => String(text).split('\n').filter(Boolean).map((l) => JSON
 
 // The graph of a commit (or branch name): every non-tree entry of its recursive tree, and the text of each cluster's manifest. A tree GitHub cut short is not read: it throws, and a caller that
 // throws is never admitted.
-export function graphAt({ gh, repo, ref, runtime, fallbackTest = null, distributedTested = [] }) {
+export function graphAt({ gh, repo, ref, runtime, distributedTested = [] }) {
   const tree = json(gh, ['api', `repos/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`]);
   if (tree.truncated) throw new Error(`the tree of ${ref} is too large for GitHub to list whole`);
   const entries = tree.tree.filter((e) => e.type !== 'tree').map((e) => ({ path: e.path, blob: e.sha }));
@@ -21,7 +21,7 @@ export function graphAt({ gh, repo, ref, runtime, fallbackTest = null, distribut
     const folder = m.path === 'package.json' ? ROOT : m.path.slice(0, -'/package.json'.length);
     manifests[folder] = gh(['api', `repos/${repo}/git/blobs/${m.blob}`, '-H', 'Accept: application/vnd.github.raw+json']);
   }
-  return clusterGraph({ entries, manifests, runtime, fallbackTest, distributedTested });
+  return clusterGraph({ entries, manifests, runtime, distributedTested });
 }
 
 // The commits a head carries that the base does not, oldest first, plus the head itself: the history a pass is looked for in. More than the cap is not read.

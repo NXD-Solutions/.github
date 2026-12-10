@@ -248,14 +248,13 @@ export function ghReaders({ repo, number, gh = ghExec, sleep = (ms) => new Promi
     // Each affected cluster's pass at its key on the merge result (a candidate's head, which already contains the default branch), among the commits the head carries beyond the base.
     async testFailure({ kind, baseRef, headSha, mergeSha }) {
       const runtime = `node${process.env.LANDING_TEST_NODE || '24'}`;
-      const fallbackTest = process.env.LANDING_GATE_COMMAND || null;
       const distributedTested = testedOf(process.env.LANDING_DISTRIBUTED_TESTED);
       // One account, or several separated by commas: the workflow's bot, and the login the sessions' own machines record as (a repository variable names them).
       const account = process.env.LANDING_TEST_ACCOUNT || 'github-actions[bot]';
       const ref = kind === 'candidate' ? headSha : mergeSha;
       if (!ref) return 'it has no merge result to read: it does not merge cleanly';
-      const graph = graphAt({ gh, repo, ref, runtime, fallbackTest, distributedTested });
-      const baseGraph = kind === 'candidate' ? null : graphAt({ gh, repo, ref: baseRef, runtime, fallbackTest, distributedTested });
+      const graph = graphAt({ gh, repo, ref, runtime, distributedTested });
+      const baseGraph = kind === 'candidate' ? null : graphAt({ gh, repo, ref: baseRef, runtime, distributedTested });
       const affected = affectedClusters({ graph, baseGraph, all: kind === 'candidate' });
       const statuses = recordsOn({ gh, repo, shas: historyOf({ gh, repo, base: baseRef, head: headSha }) });
       const missing = missingPasses({ graph, affected, statuses, account });

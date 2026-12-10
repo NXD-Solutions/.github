@@ -7,7 +7,7 @@ name: Landing Test
 # default branch (a candidate's, or a feature's in a repository with no landing branch) every cluster: each cluster is a folder with its own build manifest, and a cluster whose input key already has a pass is not tested
 # again (NXD-Solutions/dna#2513). The runner is the repository variable
 # LANDING_TEST_RUNNER (a self-hosted runner's label, default `ubuntu-latest`), the runtime version LANDING_TEST_NODE (default 24: it is part of every key), a cluster's limit
-# LANDING_TEST_TIMEOUT_MINUTES (default 55). A repository with no manifest below its root runs its LANDING_GATE_COMMAND as the one cluster.
+# LANDING_TEST_TIMEOUT_MINUTES (default 55). A repository with no manifest below its root is one cluster, tested by its root manifest's `test` script.
 # A dispatch for one pull request, with a cluster named, tests that cluster again whatever stands: the only way a session sets a cluster back to pending, since a session's own token
 # can write no record admission reads.
 on:

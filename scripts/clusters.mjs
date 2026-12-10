@@ -84,12 +84,10 @@ export const testCommandOf = (manifestText) => {
 };
 
 // The graph of a commit: clusters, what each uses, whether its uses could be read, its test command and its key.
-export function clusterGraph({ entries, manifests, runtime, fallbackTest = null, distributedTested = [] }) {
+export function clusterGraph({ entries, manifests, runtime, distributedTested = [] }) {
   const clusters = findClusters(entries);
   const graph = {};
   for (const folder of clusters) graph[folder] = { ...usesOf(folder, clusters, manifests), test: testCommandOf(manifests[folder]) };
-  // A repository with no manifest at all is one cluster whose test is the repository's own full test command (today's LANDING_GATE_COMMAND), which its key then holds.
-  if (clusters.length === 1 && clusters[0] === ROOT && graph[ROOT].test === null && manifests[ROOT] === undefined && fallbackTest) graph[ROOT].test = fallbackTest;
   const owned = Object.fromEntries(clusters.map((folder) => [folder, []]));
   const shared = [];
   for (const e of entries) {
