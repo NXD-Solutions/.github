@@ -3,8 +3,8 @@
 // commit status, and the one comment and the failure notes are rebuilt. It records as the login `gh` is signed in as; admission reads that login when the repository's variable
 // `LANDING_TEST_ACCOUNT` names it beside the workflow's bot (`github-actions[bot],<login>`).
 //
-// Usage: node scripts/landing-test-local.mjs <owner/repo> <pull request number> [--force <cluster>[,<cluster>]]
-// Run it from a clone of NXD-Solutions/.github, whatever repository the pull request is in: the checkout it tests is its own, never the clone it runs from.
+// Usage: node .claude/scripts/landing-test/landing-test-local.mjs <owner/repo> <pull request number> [--force <cluster>[,<cluster>]]
+// From any subscriber: the distribution copies it, with what it imports, to that folder (NXD-Solutions/.github#478). The checkout it tests is the pull request's own, never the folder it runs from.
 import path from 'node:path';
 import os from 'node:os';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -43,6 +43,6 @@ export async function localRun({ repo, number, force = '', env = process.env, gh
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const [repo, number, flag, force] = process.argv.slice(2);
-  if (!/^[^/\s]+\/[^/\s]+$/.test(repo ?? '') || !/^\d+$/.test(number ?? '')) { console.error('usage: node scripts/landing-test-local.mjs <owner/repo> <pull request number> [--force <cluster>[,<cluster>]]'); process.exit(2); }
+  if (!/^[^/\s]+\/[^/\s]+$/.test(repo ?? '') || !/^\d+$/.test(number ?? '')) { console.error('usage: node .claude/scripts/landing-test/landing-test-local.mjs <owner/repo> <pull request number> [--force <cluster>[,<cluster>]]'); process.exit(2); }
   await localRun({ repo, number, force: flag === '--force' ? force : '' });
 }

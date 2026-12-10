@@ -244,3 +244,15 @@ test('the caller tests a pull request into any branch from this repository, neve
   assert.match(caller, /head\.repo\.full_name == github\.repository/);
   assert.match(readFileSync(new URL('../scripts/landing-test.mjs', import.meta.url), 'utf8'), /const all = pull\.base\.ref === defaultBranch/);
 });
+
+test('the distribution copies the landing test\'s local entry point and exactly what it imports, after the DNA scripts, into a folder the key ignores (NXD-Solutions/.github#478)', () => {
+  const yml = readFileSync(new URL('../.github/workflows/distribute-claude-config.yml', import.meta.url), 'utf8');
+  const listed = /for f in ([^;]+); do\n\s+cp "\$GITHUB_WORKSPACE\/scripts\/\$f\.mjs" "subscriber\/\.claude\/scripts\/landing-test\/\$f\.mjs"/.exec(yml)?.[1].trim().split(/\s+/).sort();
+  assert.ok(listed, 'the workflow no longer copies the landing test\'s scripts into .claude/scripts/landing-test/');
+  const closure = new Set();
+  const walk = (name) => { if (closure.has(name)) return; closure.add(name); for (const m of readFileSync(new URL(`../scripts/${name}.mjs`, import.meta.url), 'utf8').matchAll(/from '\.\/([a-z-]+)\.mjs'/g)) walk(m[1]); };
+  walk('landing-test-local');
+  assert.deepEqual(listed, [...closure].sort(), 'the copy list is not the entry point\'s import closure');
+  assert.ok(yml.indexOf('Copy the landing test') > yml.indexOf('Copy DNA scripts to subscriber'), 'copied before the DNA scripts, whose --delete removes it');
+  assert.equal(isDistributed('.claude/scripts/landing-test/landing-test-local.mjs'), true, 'the key must ignore the copy');
+});
