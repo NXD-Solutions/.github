@@ -34,7 +34,7 @@ test('a candidate whose every cluster has a pass at its key, contains main, is n
 });
 
 test('a candidate with a cluster lacking a pass at its key is returned naming the cluster, and a read that failed is a refusal', () => {
-  const miss = 'no pass at its key for apps/web: the landing test records each on the commits of this pull request, and runs again on a push';
+  const miss = 'no pass at its key for apps/web: run `node .claude/scripts/landing-test/landing-test-local.mjs o/r 1` on this pull request, which records each on its commits';
   const r = evaluateCandidate({ ...MEETS, testFailure: miss });
   assert.deepEqual(r.failures, [{ condition: CONDITIONS.test, detail: miss }]);
   assert.equal(r.admitted, false);

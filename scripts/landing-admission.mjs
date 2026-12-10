@@ -259,7 +259,7 @@ export function ghReaders({ repo, number, gh = ghExec, sleep = (ms) => new Promi
       const affected = affectedClusters({ graph, baseGraph, all: kind === 'candidate' });
       const statuses = recordsOn({ gh, repo, shas: historyOf({ gh, repo, base: baseRef, head: headSha }) });
       const missing = missingPasses({ graph, affected, statuses, account });
-      return missing.length === 0 ? null : `no pass at its key for ${missing.join(', ')}: the landing test records each on the commits of this pull request, and runs again on a push`;
+      return missing.length === 0 ? null : `no pass at its key for ${missing.join(', ')}: run \`node .claude/scripts/landing-test/landing-test-local.mjs ${repo} ${number}\` on this pull request, which records each on its commits`;
     },
     compare: (baseRef, headSha) => gh(['api', `repos/${repo}/compare/${encodeURIComponent(baseRef)}...${headSha}`, '--jq', '.status']),
     async linked({ headRef }) {

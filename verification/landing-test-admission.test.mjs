@@ -121,3 +121,8 @@ test('the condition is one of the pull request\'s failures, in its order after t
   const r = evaluate({ linkedIssues: [], requiredChecks: [], checkRuns: [], notes: [], prBody: '', headSha: 'h', draft: true, mergeState: 'clean', testFailure: 'no pass at its key for a' });
   assert.deepEqual(r.failures.map((f) => f.condition), [CONDITIONS.issue, CONDITIONS.checks, CONDITIONS.approval, CONDITIONS.test, CONDITIONS.clean]);
 });
+
+test('the refusal for a missing pass names the command that records it, with this pull request\'s repository and number (NXD-Solutions/.github#482)', async () => {
+  const message = await failureOf(ghFor({}), {});
+  assert.match(message, /node \.claude\/scripts\/landing-test\/landing-test-local\.mjs o\/r \d+/);
+});
