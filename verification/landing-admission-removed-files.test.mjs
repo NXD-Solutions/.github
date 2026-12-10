@@ -62,7 +62,7 @@ test('a candidate carrying no commit beyond the default branch has nothing to br
 
 const readersFor = (keptRemovedReader) => ({
   pull: () => ({ headSha: HEAD, baseRef: 'main', headRef: 'candidate/c1', draft: false, mergeState: 'clean', mergeable: true, body: '' }),
-  notes: () => [], comments: () => [], checkRuns: () => [], statuses: () => MEETS.statuses, compare: () => 'ahead', keptRemoved: keptRemovedReader, linked: async () => [],
+  testFailure: async () => null, notes: () => [], comments: () => [], checkRuns: () => [], statuses: () => MEETS.statuses, compare: () => 'ahead', keptRemoved: keptRemovedReader, linked: async () => [],
 });
 
 test('a run on a candidate that keeps a removed file sets a failure status naming the condition, and posts the file in its comment', async () => {

@@ -51,6 +51,9 @@ jobs:
             scripts/landing-admission.mjs
             scripts/pr-names-issue.mjs
             scripts/review-stands.mjs
+            scripts/clusters.mjs
+            scripts/cluster-record.mjs
+            scripts/cluster-read.mjs
           sparse-checkout-cone-mode: false
 
       - uses: actions/setup-node@v5
@@ -64,4 +67,7 @@ jobs:
           PR_NUMBER: ${{ inputs.number }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           LANDING_REQUIRED_CHECKS: ${{ vars.LANDING_REQUIRED_CHECKS }}
+          LANDING_TEST_NODE: ${{ vars.LANDING_TEST_NODE }}
+          LANDING_GATE_COMMAND: ${{ vars.LANDING_GATE_COMMAND }}
+          LANDING_DISTRIBUTED_TESTED: ${{ vars.LANDING_DISTRIBUTED_TESTED }}
         run: node .github-landing-admission/scripts/landing-admission.mjs

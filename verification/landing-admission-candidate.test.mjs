@@ -9,7 +9,8 @@ import { CONDITIONS, kindOf, evaluateCandidate, candidatePulls, runCandidates, r
 
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 const MEETS = {
-  statuses: [{ context: 'landing-gate', state: 'success' }],
+  testFailure: null,
+  statuses: [],
   comparison: 'ahead',
   checkRuns: [],
   draft: false,
@@ -25,18 +26,19 @@ test('which pull requests are this job\'s: one into landed/**, a candidate/** br
   assert.equal(kindOf({ baseRef: 'feature/y', headRef: 'candidate/z', defaultBranch: 'main' }), null, 'a candidate branch into anything but the default branch is not');
 });
 
-test('a candidate whose head carries the full test\'s success, contains main, is not a draft and is clean is admitted, with no approval, no issue and no required checks asked', () => {
+test('a candidate whose every cluster has a pass at its key, contains main, is not a draft and is clean is admitted, with no approval, no issue and no required checks asked', () => {
   const r = evaluateCandidate(MEETS);
   assert.equal(r.admitted, true);
   assert.deepEqual(r.failures, []);
   for (const comparison of ['ahead', 'identical']) assert.equal(evaluateCandidate({ ...MEETS, comparison }).admitted, true, comparison);
 });
 
-test('a candidate whose head lacks `landing-gate` success is returned naming it: no status at all, a failure, or a pending one', () => {
-  assert.deepEqual(failing({ statuses: [] }), [CONDITIONS.gate]);
-  assert.deepEqual(failing({ statuses: [{ context: 'landing-gate', state: 'failure' }] }), [CONDITIONS.gate]);
-  assert.deepEqual(failing({ statuses: [{ context: 'landing-gate', state: 'pending' }] }), [CONDITIONS.gate]);
-  assert.deepEqual(failing({ statuses: [{ context: 'landing-quick', state: 'success' }] }), [CONDITIONS.gate], 'the quick set\'s context is not the full test\'s');
+test('a candidate with a cluster lacking a pass at its key is returned naming the cluster, and a read that failed is a refusal', () => {
+  const miss = 'no pass at its key for apps/web: the landing test records each on the commits of this pull request, and runs again on a push';
+  const r = evaluateCandidate({ ...MEETS, testFailure: miss });
+  assert.deepEqual(r.failures, [{ condition: CONDITIONS.test, detail: miss }]);
+  assert.equal(r.admitted, false);
+  assert.deepEqual(failing({ testFailure: 'the clusters\' records could not be read (HTTP 502)' }), [CONDITIONS.test]);
 });
 
 test('a candidate behind main is returned naming it: the head must contain the default branch (the compare says ahead or identical, never behind or diverged)', () => {
@@ -50,8 +52,8 @@ test('a draft, a conflict and any merge state but clean are returned naming the 
   assert.deepEqual(failing({ mergeState: 'unstable', checkRuns: [{ name: 'lint', status: 'completed', conclusion: 'failure' }] }), [CONDITIONS.clean], 'a failing check reaches a candidate through clean');
 });
 
-test('Mutation: each of the three conditions alone decides a candidate: dropping the tested-commit status, the ancestry or the clean test lets one through that missed it', () => {
-  const misses = { [CONDITIONS.gate]: { statuses: [] }, [CONDITIONS.ahead]: { comparison: 'behind' }, [CONDITIONS.clean]: { mergeState: 'dirty' } };
+test('Mutation: each of the three conditions alone decides a candidate: dropping the clusters\' passes, the ancestry or the clean test lets one through that missed it', () => {
+  const misses = { [CONDITIONS.test]: { testFailure: 'no pass at its key for a' }, [CONDITIONS.ahead]: { comparison: 'behind' }, [CONDITIONS.clean]: { mergeState: 'dirty' } };
   for (const [condition, spoil] of Object.entries(misses)) {
     const r = evaluateCandidate({ ...MEETS, ...spoil });
     assert.equal(r.admitted, false, condition);
@@ -61,7 +63,7 @@ test('Mutation: each of the three conditions alone decides a candidate: dropping
 
 const readersFor = ({ baseRef, headRef, comparison = 'ahead', statuses = MEETS.statuses }) => ({
   pull: () => ({ headSha: HEAD, baseRef, headRef, draft: false, mergeState: 'clean', mergeable: true, body: '**From session:** framework' }),
-  notes: () => [], comments: () => [], checkRuns: () => [], statuses: () => statuses, compare: () => comparison, keptRemoved: () => [], linked: async () => assert.fail('a candidate asks for no issue'),
+  testFailure: async () => null, notes: () => [], comments: () => [], checkRuns: () => [], statuses: () => statuses, compare: () => comparison, keptRemoved: () => [], linked: async () => assert.fail('a candidate asks for no issue'),
 });
 
 test('a run on a candidate\'s pull request sets one status on its head: success when admitted, and it asks for no approval, no issue and no required checks', async () => {
