@@ -39,6 +39,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
   pull-requests: write
   statuses: write
 
@@ -103,11 +104,15 @@ jobs:
         if: steps.pull.outputs.run == 'true'
         with:
           node-version: ${{ inputs.node_version }}
+          # The same registry line the repos' own workflows use, so a cluster that installs `@nxd-solutions` packages from its lockfile reads the token from NODE_AUTH_TOKEN.
+          registry-url: 'https://npm.pkg.github.com'
 
       - name: Test the clusters, record each result
         if: steps.pull.outputs.run == 'true'
         working-directory: pr
         env:
+          # The registry read token: the repository's secret NODE_AUTH_TOKEN when it set one, else the workflow's token with `packages: read`. GH_TOKEN stays the workflow's own: only it records statuses.
+          NODE_AUTH_TOKEN: ${{ secrets.NODE_AUTH_TOKEN || github.token }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ inputs.number }}

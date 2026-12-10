@@ -32,6 +32,7 @@ jobs:
     # statuses: write records a cluster's result on the head; pull-requests: write keeps the one comment and posts the failure notes. No other grant.
     permissions:
       contents: read
+      packages: read
       pull-requests: write
       statuses: write
     uses: NXD-Solutions/.github/.github/workflows/landing-test-check.yml@main
