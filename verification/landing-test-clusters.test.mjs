@@ -17,7 +17,7 @@ const repoOf = (files) => {
   const manifests = Object.fromEntries(Object.entries(files).filter(([p]) => p === 'package.json' || p.endsWith('/package.json')).map(([p, t]) => [p === 'package.json' ? ROOT : p.slice(0, -'/package.json'.length), t]));
   return { entries, manifests };
 };
-const graphOf = (files, runtime = 'node24', fallbackTest = null) => clusterGraph({ ...repoOf(files), runtime, fallbackTest });
+const graphOf = (files, runtime = 'node24') => clusterGraph({ ...repoOf(files), runtime });
 const BASE = {
   'package.json': JSON.stringify({ name: 'root', private: true }),
   'package-lock.json': 'lock one',
@@ -77,16 +77,15 @@ test('a dependency the key cannot read makes the cluster rerun on every change: 
   assert.deepEqual(graphOf(viaFile)['apps/web'].uses, ['packages/lib'], 'a file: path into another cluster is a use');
 });
 
-test('Guarantee 9: a repository with no manifest below its root keeps one full run: one cluster, its test the repository\'s own full test command, the key holding it', () => {
-  const files = { 'src/a.ts': 'a', 'README.md': 'r' };
-  const g = graphOf(files, 'node24', 'bash scripts/test.sh');
+test('Guarantee 9: a repository with no manifest below its root is one cluster tested by its root manifest\'s test script, with no repository setting, and the key holds that script', () => {
+  const files = { 'package.json': pkg(), 'src/a.ts': 'a', 'README.md': 'r' };
+  const g = graphOf(files);
   assert.deepEqual(Object.keys(g), [ROOT]);
-  assert.equal(g[ROOT].test, 'bash scripts/test.sh');
-  assert.notEqual(g[ROOT].key, graphOf(files, 'node24', 'bash scripts/other.sh')[ROOT].key, 'the command is in the key');
-  assert.notEqual(g[ROOT].key, graphOf({ ...files, 'src/a.ts': 'b' }, 'node24', 'bash scripts/test.sh')[ROOT].key);
-  assert.equal(g[ROOT].key, graphOf({ ...files, 'README.md': 'changed' }, 'node24', 'bash scripts/test.sh')[ROOT].key, 'root Markdown is no input here either');
-  // The root manifest, when there is one, is that cluster's: its test script, not the fallback.
-  assert.equal(graphOf({ 'package.json': pkg(), 'src/a.ts': 'a' }, 'node24', 'ignored')[ROOT].test, 'node --test');
+  assert.equal(g[ROOT].test, 'node --test');
+  assert.notEqual(g[ROOT].key, graphOf({ ...files, 'package.json': pkg({ scripts: { test: 'node --test --other' } }) })[ROOT].key, 'the script is in the key');
+  assert.notEqual(g[ROOT].key, graphOf({ ...files, 'src/a.ts': 'b' })[ROOT].key);
+  assert.equal(g[ROOT].key, graphOf({ ...files, 'README.md': 'changed' })[ROOT].key, 'root Markdown is no input here either');
+  assert.equal(graphOf({ 'src/a.ts': 'a' })[ROOT].test, null, 'no manifest at all: no test, shown as such');
 });
 
 test('Guarantee 1: a status per cluster holds its key, state and wall time in its description, within 140 characters, and reads back as the same record', () => {
