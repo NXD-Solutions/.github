@@ -5,6 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readLinked, scanLinkedBranch } from './pr-names-issue.mjs';
+import { standsFailure, parseChecked, parseFindings, headingTargets, sectionDiff } from './review-stands.mjs';
 
 // The one status context; NXD-Solutions/dna#1983's landing script reads exactly this name on the pull request's head. A change to it is a change to that script.
 export const CONTEXT = 'landing-admission';
@@ -18,7 +19,7 @@ export const DESCRIPTION_MAX = 140;
 export const CONDITIONS = Object.freeze({
   issue: 'it names its issue',
   checks: 'the required checks pass',
-  approval: 'it has an approval at its head from another session',
+  approval: 'it has an approval from another session, at its head or at an earlier head it still stands across',
   clean: 'it is clean and not draft',
   // A candidate's pull request into the default branch (`candidate/**` head): the tested commit, and main contained in it.
   gate: 'its head carries the full test\'s landing-gate success',
@@ -48,20 +49,26 @@ export function latestReviewNote(comments) {
 }
 
 export const answerOf = (note) => /^## Review:[ \t]*(.*?)[ \t]*$/m.exec(String(note.body).trimStart().replace(/\r\n/g, '\n'))?.[1] ?? '';
-const headReviewedOf = (note) => /^\*\*Head reviewed:\*\*[ \t]*([0-9a-fA-F]+)[ \t]*$/m.exec(String(note.body).replace(/\r\n/g, '\n'))?.[1]?.toLowerCase() ?? null;
+export const headReviewedOf = (note) => /^\*\*Head reviewed:\*\*[ \t]*([0-9a-fA-F]+)[ \t]*$/m.exec(String(note.body).replace(/\r\n/g, '\n'))?.[1]?.toLowerCase() ?? null;
 
-function approvalFailure({ notes, prBody, headSha }) {
+function approvalFailure({ notes, prBody, headSha, since }) {
   const note = latestReviewNote(notes);
   if (!note) return 'no review note on it yet';
   const answer = answerOf(note);
   if (answer.toLowerCase() !== 'approved') {
     return `its latest review note says "${answer || 'nothing'}", not the literal "${APPROVED}" (a note that says "approve" is returned until the reviewer adopts the literal)`;
   }
-  if (headReviewedOf(note) !== String(headSha).toLowerCase()) return `its latest review note approves another commit: its "**Head reviewed:**" line must equal the head ${headSha}, in full`;
+  const reviewed = headReviewedOf(note);
+  if (reviewed === null) return `its latest review note has no "**Head reviewed:**" line: it must equal the head ${headSha}, in full`;
   const mine = sessionOf(prBody);
   if (mine === null) return 'the pull request names no "**From session:**", so the reviewer\'s independence cannot be read';
   const theirs = sessionOf(note.body);
   if (theirs === null || theirs === mine) return `its approval is from ${theirs === null ? 'no named session' : `the pull request's own session (${mine})`}: it must come from another session`;
+  // An approval at an earlier head stands only by its note's own "**Checked:**" line (NXD-Solutions/.github#470); one at the head needs no read of what changed.
+  if (reviewed !== String(headSha).toLowerCase()) {
+    const failure = standsFailure({ note, notes, session: mine, sessionOf, since });
+    return failure === null ? null : `its latest review note approves another commit (${reviewed.slice(0, 7)}), and it does not stand across the later changes: ${failure}`;
+  }
   return null;
 }
 
@@ -93,12 +100,12 @@ function cleanFailure({ draft, mergeState, mergeable, checkRuns, statuses }) {
 }
 
 // evaluate(read) → { admitted, failures: [{ condition, detail }] }, in the order the conditions are listed.
-export function evaluate({ linkedIssues, requiredChecks, checkRuns, statuses = [], notes, prBody, headSha, draft, mergeState, mergeable = true }) {
+export function evaluate({ linkedIssues, requiredChecks, checkRuns, statuses = [], notes, prBody, headSha, draft, mergeState, mergeable = true, since }) {
   const failures = [];
   const fail = (condition, detail) => detail && failures.push({ condition, detail });
   fail(CONDITIONS.issue, (linkedIssues ?? []).length === 0 ? 'no issue in its Development field' : null);
   fail(CONDITIONS.checks, checksFailure({ requiredChecks, checkRuns }));
-  fail(CONDITIONS.approval, approvalFailure({ notes, prBody, headSha }));
+  fail(CONDITIONS.approval, approvalFailure({ notes, prBody, headSha, since }));
   fail(CONDITIONS.clean, cleanFailure({ draft, mergeState, mergeable, checkRuns, statuses }));
   return { admitted: failures.length === 0, failures };
 }
@@ -186,6 +193,39 @@ export function ghReaders({ repo, number, gh = ghExec, sleep = (ms) => new Promi
       const added = againstBase.filter((f) => f.s === 'added').map((f) => f.f);
       return keptRemoved({ removed, added });
     },
+    // What changed since an earlier reviewed head (NXD-Solutions/.github#470): the pull request's OWN commits after it, and the paths they changed. A commit's changed paths are those that differ from
+    // every one of its parents, so a clean take-in of the base adds none (the base's changes differ from the pull request's side only), and a merge that resolved a conflict, or combined edits in
+    // one file, counts in that file. A compare or a list at its cap may be cut, and "nothing else changed" is then not observed: the read throws.
+    async since({ earlierHead, headSha, targets = [] }) {
+      let status;
+      try { status = gh(['api', `repos/${repo}/compare/${earlierHead}...${headSha}?per_page=1`, '--jq', '.status']); } catch (e) {
+        if (/Not Found|404/.test(String(e?.message ?? e))) return { ancestor: false, commits: [], files: [], sections: {} };
+        throw e;
+      }
+      if (!['ahead', 'identical'].includes(status)) return { ancestor: false, commits: [], files: [], sections: {} };
+      const sinceShas = lines(gh(['api', '--paginate', `repos/${repo}/compare/${earlierHead}...${headSha}?per_page=100`, '--jq', '.commits[]|{sha}|tojson'])).map((c) => c.sha);
+      const ownShas = lines(gh(['api', '--paginate', `repos/${repo}/pulls/${number}/commits?per_page=100`, '--jq', '.[]|{sha}|tojson'])).map((c) => c.sha);
+      if (ownShas.length >= 250 || sinceShas.length >= 250) throw new Error('a list of commits is at GitHub\'s cap of 250, so it may be cut');
+      const own = new Set(ownShas);
+      const commits = sinceShas.filter((sha) => own.has(sha));
+      const changed = new Set();
+      for (const sha of commits) {
+        const parents = ghJson(gh, ['api', `repos/${repo}/commits/${sha}`, '--jq', '[.parents[].sha]']);
+        let common = null;
+        for (const parent of parents) {
+          const paths = lines(gh(['api', '--paginate', `repos/${repo}/compare/${parent}...${sha}?per_page=100`, '--jq', '.files[]|{f:.filename,p:.previous_filename}|tojson']));
+          if (paths.length >= FILES_CAP) throw new Error(`a compare lists ${FILES_CAP} files, GitHub's cap, so it may be cut`);
+          const names = new Set(paths.flatMap((x) => [x.f, x.p].filter(Boolean)));
+          common = common === null ? names : new Set([...common].filter((n) => names.has(n)));
+        }
+        for (const n of common ?? []) changed.add(n);
+      }
+      const files = [...changed].sort();
+      const text = (ref, file) => { try { return gh(['api', '-H', 'Accept: application/vnd.github.raw', `repos/${repo}/contents/${file.split('/').map(encodeURIComponent).join('/')}?ref=${ref}`]); } catch (e) { if (/Not Found|404/.test(String(e?.message ?? e))) return null; throw e; } };
+      const sections = {};
+      for (const { path: file, headings } of targets) if (changed.has(file)) sections[file] = sectionDiff(text(earlierHead, file), text(headSha, file), headings);
+      return { ancestor: true, commits, files, sections };
+    },
     compare: (baseRef, headSha) => gh(['api', `repos/${repo}/compare/${encodeURIComponent(baseRef)}...${headSha}`, '--jq', '.status']),
     async linked({ headRef }) {
       const direct = readLinked({ repo, number }, gh);
@@ -208,9 +248,20 @@ export async function run({ repo, number, requiredChecks, defaultBranch = 'main'
     // A read that fails is a refusal, never an admission: "no file came back" was not observed.
     try { kept = await readers.keptRemoved({ baseRef: pull.baseRef, headSha: pull.headSha }); } catch (e) { keptError = e instanceof Error ? e.message : String(e); }
   }
+  // An approval at an earlier head than the pull request's: what changed since is read only then, and only when its note says what it checked.
+  let since;
+  if (kind === 'landing') {
+    const note = latestReviewNote(notes);
+    const reviewed = note ? headReviewedOf(note) : null;
+    if (note && answerOf(note).toLowerCase() === 'approved' && reviewed !== null && reviewed !== String(pull.headSha).toLowerCase() && parseChecked(note.body) !== null) {
+      const checked = parseChecked(note.body);
+      const entries = [...(checked.entries ?? []), ...parseFindings(note.body).flatMap((f) => f.where)];
+      try { since = await readers.since({ earlierHead: reviewed, headSha: pull.headSha, targets: headingTargets(entries) }); } catch (e) { since = { error: e instanceof Error ? e.message : String(e) }; }
+    }
+  }
   const result = kind === 'candidate'
     ? evaluateCandidate({ statuses, comparison: await readers.compare(pull.baseRef, pull.headSha), checkRuns, draft: pull.draft, mergeState: pull.mergeState, mergeable: pull.mergeable, defaultBranch, kept, keptError })
-    : evaluate({ linkedIssues, requiredChecks, checkRuns, statuses, notes, prBody: pull.body, headSha: pull.headSha, draft: pull.draft, mergeState: pull.mergeState, mergeable: pull.mergeable });
+    : evaluate({ linkedIssues, requiredChecks, checkRuns, statuses, notes, prBody: pull.body, headSha: pull.headSha, draft: pull.draft, mergeState: pull.mergeState, mergeable: pull.mergeable, since });
   const { state, description } = statusFor(result, { sha: pull.headSha });
   gh(['api', '-X', 'POST', `repos/${repo}/statuses/${pull.headSha}`, '-f', `state=${state}`, '-f', `context=${CONTEXT}`, '-f', `description=${description}`, '-f', `target_url=https://github.com/${repo}/pull/${number}`]);
   const body = commentFor(result, { headSha: pull.headSha });

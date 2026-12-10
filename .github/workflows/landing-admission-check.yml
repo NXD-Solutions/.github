@@ -50,6 +50,7 @@ jobs:
           sparse-checkout: |
             scripts/landing-admission.mjs
             scripts/pr-names-issue.mjs
+            scripts/review-stands.mjs
           sparse-checkout-cone-mode: false
 
       - uses: actions/setup-node@v5
