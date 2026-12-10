@@ -319,6 +319,15 @@ jobs:
             rsync -a --delete --exclude-from="$RUNNER_TEMP/rsync-excludes.txt" $GITHUB_WORKSPACE/dna-repo/dna/scripts/. subscriber/.claude/scripts/
           fi
 
+      - name: Copy the landing test's scripts to subscriber
+        # NXD-Solutions/.github#478: the local entry point and what it imports, from their one home here, never copied into dna/. After the DNA scripts' copy, whose --delete would remove them.
+        # The list is the entry point's import closure: verification/landing-test-clusters.test.mjs fails when they differ.
+        run: |
+          mkdir -p subscriber/.claude/scripts/landing-test/
+          for f in landing-test-local landing-test landing-test-report cluster-read cluster-record clusters; do
+            cp "$GITHUB_WORKSPACE/scripts/$f.mjs" "subscriber/.claude/scripts/landing-test/$f.mjs"
+          done
+
       - name: Copy DNA appendix to subscriber
         run: |
           # On-demand reference content — distributed OUTSIDE .claude/rules/ so it is not auto-loaded.
