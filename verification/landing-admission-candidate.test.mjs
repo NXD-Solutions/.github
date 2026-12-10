@@ -63,7 +63,7 @@ test('Mutation: each of the three conditions alone decides a candidate: dropping
 
 const readersFor = ({ baseRef, headRef, comparison = 'ahead', statuses = MEETS.statuses }) => ({
   pull: () => ({ headSha: HEAD, baseRef, headRef, draft: false, mergeState: 'clean', mergeable: true, body: '**From session:** framework' }),
-  testFailure: async () => null, notes: () => [], comments: () => [], checkRuns: () => [], statuses: () => statuses, compare: () => comparison, keptRemoved: () => [], linked: async () => assert.fail('a candidate asks for no issue'),
+  adopted: async () => true, testFailure: async () => null, notes: () => [], comments: () => [], checkRuns: () => [], statuses: () => statuses, compare: () => comparison, keptRemoved: () => [], linked: async () => assert.fail('a candidate asks for no issue'),
 });
 
 test('a run on a candidate\'s pull request sets one status on its head: success when admitted, and it asks for no approval, no issue and no required checks', async () => {
@@ -116,4 +116,32 @@ test('the caller hears a candidate: pull requests into the default branch, but i
   assert.match(caller, /push:\s*\n\s*branches:\s*\n\s*- main/);
   assert.match(caller, /github\.event_name == 'push'/);
   assert.match(caller, /number: \$\{\{[^}]*\|\| '' \}\}/, 'a push names no pull request: the number is empty');
+});
+
+// ---- a repository that has not adopted the landing test is unchanged (NXD-Solutions/.github#467, the regression its first merge caused) -------------------------------------------------------
+
+const unadopted = (extra = {}) => ({ ...readersFor({ baseRef: 'main', headRef: 'candidate/c1', statuses: [{ context: 'landing-gate', state: 'success' }] }), adopted: async () => false, testFailure: async () => assert.fail('no cluster pass is read where the caller is not on the default branch'), ...extra });
+
+test('without the landing-test caller on the default branch, a candidate is admitted on the full test\'s landing-gate success, and no cluster pass is read', async () => {
+  const ok = await run({ gh: () => '', repo: 'NXD-Solutions/x', number: 9, requiredChecks: [], readers: unadopted() });
+  assert.equal(ok.state, 'success');
+  const none = await run({ gh: () => '', repo: 'NXD-Solutions/x', number: 9, requiredChecks: [], readers: unadopted({ statuses: () => [] }) });
+  assert.equal(none.state, 'failure');
+  assert.match(none.description, /landing-gate/);
+});
+
+test('without the caller, a pull request into a landing branch is asked for no cluster pass; with it, it is', async () => {
+  const landing = (adopted) => ({
+    pull: () => ({ headSha: HEAD, baseRef: 'landed/x', headRef: 'f', draft: false, mergeState: 'clean', mergeable: true, body: '**From session:** framework', mergeSha: 'm' }),
+    adopted: async () => adopted, testFailure: async () => 'no pass at its key for a', notes: () => [], comments: () => [], checkRuns: () => [], statuses: () => [], linked: async () => [{ number: 1 }],
+  });
+  const without = await run({ gh: () => '', repo: 'NXD-Solutions/x', number: 9, requiredChecks: [], readers: landing(false) });
+  assert.doesNotMatch(without.description, /cluster it affects|no pass at its key/);
+  const withIt = await run({ gh: () => '', repo: 'NXD-Solutions/x', number: 9, requiredChecks: [], readers: landing(true) });
+  assert.match(withIt.description + JSON.stringify(withIt), /cluster it affects|no pass at its key/);
+});
+
+test('a read of whether the caller exists that fails returns the pull request, never admits it', async () => {
+  const r = await run({ gh: () => '', repo: 'NXD-Solutions/x', number: 9, requiredChecks: [], readers: unadopted({ adopted: async () => { throw new Error('HTTP 502'); } }) });
+  assert.equal(r.state, 'failure');
 });

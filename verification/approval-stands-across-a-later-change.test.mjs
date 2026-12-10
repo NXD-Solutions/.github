@@ -180,7 +180,7 @@ test('a run reads what changed since only for an approval at an earlier head who
   const posted = [];
   const readersFor = (notes, sinceFn) => ({
     pull: () => ({ headSha: HEAD, baseRef: 'landed/x', headRef: 'f', draft: false, mergeState: 'clean', mergeable: true, body: PR_BODY }),
-    testFailure: async () => null, notes: () => notes, comments: () => [], checkRuns: () => [green], statuses: () => [], linked: async () => MEETS.linkedIssues,
+    adopted: async () => true, testFailure: async () => null, notes: () => notes, comments: () => [], checkRuns: () => [green], statuses: () => [], linked: async () => MEETS.linkedIssues,
     since: async (a) => { calls.push(a); return sinceFn(a); },
   });
   const env = { gh: (args) => { const s = args.find((x) => x.startsWith('state=')); if (s) posted.push(s); return ''; }, repo: 'NXD-Solutions/x', number: 5, requiredChecks: ['pre-push / build+test'] };

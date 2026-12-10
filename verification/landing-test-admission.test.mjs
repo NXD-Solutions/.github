@@ -109,7 +109,7 @@ test('a pull request with no merge result, a tree GitHub cut short, or more comm
     readers: {
       pull: () => ({ headSha: 'h', baseRef: 'landed/x', headRef: 'f', draft: false, mergeState: 'clean', mergeable: true, body: '', mergeSha: 'm' }),
       notes: () => [], comments: () => [], checkRuns: () => [], statuses: () => [], linked: async () => [{ number: 1 }],
-      testFailure: async () => { throw new Error('HTTP 502'); },
+      adopted: async () => true, testFailure: async () => { throw new Error('HTTP 502'); },
     },
   });
   assert.equal(r.state, 'failure');
