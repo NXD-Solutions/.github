@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { evaluate, run, ghReaders, sessionOf, CONDITIONS } from '../scripts/landing-admission.mjs';
 import { parseChecked, parseFindings, sectionDiff, matchesPath, standsFailure } from '../scripts/review-stands.mjs';
@@ -201,4 +202,12 @@ test('standsFailure reads the author\'s session from the pull request, never fro
   const notes = [note(10, { checked: 'a.md', findings: finding('F1', 'a.md') }), answer(11, `**Answers:** F1, ${FIX}`, { from: 'someone else' })];
   assert.match(standsFailure({ note: notes[0], notes, session: 'framework', sessionOf, since: since(['a.md']) }), /F1 .* not answered/);
   assert.equal(standsFailure({ note: notes[0], notes: [notes[0], answer(11, `**Answers:** F1, ${FIX}`)], session: 'framework', sessionOf, since: since(['a.md']) }), null);
+});
+
+test('the job checks out every script the admission imports: its sparse checkout lists each relative import, so a new module is never missing from a run', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/landing-admission-check.yml', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../scripts/landing-admission.mjs', import.meta.url), 'utf8');
+  const imports = [...source.matchAll(/from '\.\/([\w-]+\.mjs)'/g)].map((m) => m[1]);
+  assert.ok(imports.includes('review-stands.mjs'));
+  for (const file of [...imports, 'landing-admission.mjs']) assert.match(workflow, new RegExp(`^\\s+scripts/${file.replace('.', '\\.')}\\s*$`, 'm'), file);
 });
