@@ -99,10 +99,12 @@ export async function main(env = process.env) {
   const affected = affectedClusters({ graph, baseGraph, all });
   const statuses = recordsOn({ gh, repo: REPO, shas: historyOf({ gh, repo: REPO, base: pull.base.ref, head: HEAD_SHA }) });
   const lockfiles = new Set(entries.filter((e) => e.path.endsWith('package-lock.json')).map((e) => path.posix.dirname(e.path)));
+  // What this run wrote, kept with ids above any the API holds: a status list read straight after a write can lag it, and the comment must show what this run decided.
+  const own = [];
   const io = {
     running: null,
     log: (line) => console.log(line),
-    post: (status) => gh(['api', '-X', 'POST', `repos/${REPO}/statuses/${HEAD_SHA}`, '-f', `state=${status.state}`, '-f', `context=${status.context}`, '-f', `description=${status.description}`, ...(RUN_URL ? ['-f', `target_url=${RUN_URL}`] : [])]),
+    post: (status) => { own.push({ ...status, creator: account, id: Number.MAX_SAFE_INTEGER - 1000000 + own.length }); return gh(['api', '-X', 'POST', `repos/${REPO}/statuses/${HEAD_SHA}`, '-f', `state=${status.state}`, '-f', `context=${status.context}`, '-f', `description=${status.description}`, ...(RUN_URL ? ['-f', `target_url=${RUN_URL}`] : [])]); },
     test: (cluster) => {
       const command = graph[cluster].test;
       // A repository with no manifest at all runs its own full test command, from the root, in its own shell.
@@ -120,7 +122,7 @@ export async function main(env = process.env) {
   const fresh = recordsOn({ gh, repo: REPO, shas: historyOf({ gh, repo: REPO, base: pull.base.ref, head: HEAD_SHA }) });
   const comments = String(gh(['api', '--paginate', `repos/${REPO}/issues/${PR_NUMBER}/comments`, '--jq', '.[]|{id,body}|tojson'])).split('\n').filter(Boolean).map((l) => JSON.parse(l));
   report({
-    affected, graph, statuses: fresh, account, results, headSha: HEAD_SHA, runUrl: RUN_URL, comments,
+    affected, graph, statuses: [...fresh, ...own], account, results, headSha: HEAD_SHA, runUrl: RUN_URL, comments,
     post: (action, body, id) => (action === 'update'
       ? gh(['api', '-X', 'PATCH', `repos/${REPO}/issues/comments/${id}`, '-f', `body=${body}`])
       : gh(['api', '-X', 'POST', `repos/${REPO}/issues/${PR_NUMBER}/comments`, '-f', `body=${body}`])),
