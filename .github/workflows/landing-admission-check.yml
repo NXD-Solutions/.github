@@ -70,4 +70,5 @@ jobs:
           LANDING_TEST_NODE: ${{ vars.LANDING_TEST_NODE }}
           LANDING_GATE_COMMAND: ${{ vars.LANDING_GATE_COMMAND }}
           LANDING_DISTRIBUTED_TESTED: ${{ vars.LANDING_DISTRIBUTED_TESTED }}
+          LANDING_TEST_ACCOUNT: ${{ vars.LANDING_TEST_ACCOUNT }}
         run: node .github-landing-admission/scripts/landing-admission.mjs

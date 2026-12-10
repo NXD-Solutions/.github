@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { CONDITIONS, kindOf, evaluateCandidate, candidatePulls, runCandidates, run } from '../scripts/landing-admission.mjs';
+import { CONDITIONS, kindOf, evaluateCandidate, candidatePulls, runCandidates, run, ghReaders } from '../scripts/landing-admission.mjs';
 
 // The promise for a candidate's pull request (NXD-Solutions/.github#419, the DNA's addition of 2026-11-17): a pull request from a `candidate/**` branch into the default branch is
 // admitted only when `landing-gate` is `success` on its own head (the tested commit), the default branch is an ancestor of that head, it is not a draft and it merges cleanly. It
@@ -144,4 +144,24 @@ test('without the caller, a pull request into a landing branch is asked for no c
 test('a read of whether the caller exists that fails returns the pull request, never admits it', async () => {
   const r = await run({ gh: () => '', repo: 'NXD-Solutions/x', number: 9, requiredChecks: [], readers: unadopted({ adopted: async () => { throw new Error('HTTP 502'); } }) });
   assert.equal(r.state, 'failure');
+});
+
+test('a repository adopts the landing test by naming its accounts, with no caller; with neither, it has not (NXD-Solutions/.github#480)', async () => {
+  const readers = (gh) => ghReaders({ repo: 'o/r', number: 1, gh });
+  const noCaller = () => { throw new Error('gh: Not Found (HTTP 404)'); };
+  const before = process.env.LANDING_TEST_ACCOUNT;
+  try {
+    delete process.env.LANDING_TEST_ACCOUNT;
+    assert.equal(await readers(noCaller).adopted({ defaultBranch: 'main' }), false, 'neither the variable nor the caller');
+    assert.equal(await readers(() => '.github/workflows/landing-test.yml').adopted({ defaultBranch: 'main' }), true, 'the caller alone');
+    process.env.LANDING_TEST_ACCOUNT = 'github-actions[bot],peter';
+    assert.equal(await readers(() => assert.fail('the variable decides: no read of the caller')).adopted({ defaultBranch: 'main' }), true, 'the variable alone');
+    process.env.LANDING_TEST_ACCOUNT = '  ';
+    assert.equal(await readers(noCaller).adopted({ defaultBranch: 'main' }), false, 'a blank variable names nothing');
+  } finally { if (before === undefined) delete process.env.LANDING_TEST_ACCOUNT; else process.env.LANDING_TEST_ACCOUNT = before; }
+});
+
+test('the admission workflow passes the repository variable LANDING_TEST_ACCOUNT to the script, or the accounts it names are never read (NXD-Solutions/.github#480)', () => {
+  const yml = readFileSync(new URL('../.github/workflows/landing-admission-check.yml', import.meta.url), 'utf8');
+  assert.match(yml, /LANDING_TEST_ACCOUNT: \$\{\{ vars\.LANDING_TEST_ACCOUNT \}\}/);
 });
