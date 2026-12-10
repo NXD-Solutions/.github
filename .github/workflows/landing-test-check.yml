@@ -39,7 +39,7 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
+  pull-requests: write
   statuses: write
 
 # gh sends no usage data (NXD-Solutions/dna:nxd-practices/appendix/technology-admission/gh/gh-2.99.md).
@@ -85,6 +85,7 @@ jobs:
             scripts/clusters.mjs
             scripts/cluster-record.mjs
             scripts/cluster-read.mjs
+            scripts/landing-test-report.mjs
           sparse-checkout-cone-mode: false
 
       # A fresh checkout of the pull request's own head: a file left out of the pull request is absent from the test, so it fails; a developer's working copy never counts.

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { clusterGraph, runOrder, affectedClusters, ROOT } from './clusters.mjs';
 import { graphAt, historyOf, recordsOn } from './cluster-read.mjs';
+import { report } from './landing-test-report.mjs';
 import { contextOf, describe, passAmong } from './cluster-record.mjs';
 
 // What a run does with each cluster, in the order it will be handled: skip (a pass stands at its key), notest, or run. `forced` clusters run whatever stands.
@@ -114,6 +115,15 @@ export async function main(env = process.env) {
   const unfinished = () => { if (io.running) { try { io.post({ context: contextOf(io.running), ...describe({ result: 'unfinished', key: graph[io.running].key }) }); } catch { /* the run is ending */ } } process.exit(1); };
   process.on('SIGTERM', unfinished); process.on('SIGINT', unfinished);
   const { results } = await runClusters({ graph, statuses, account, affected, forced: String(FORCE_CLUSTERS ?? '').split(',').map((s) => s.trim()).filter(Boolean), io });
+  // The comment and the failure notes are rebuilt from the records the run just wrote, read again: the statuses decide each row, never this run's memory of them.
+  const fresh = recordsOn({ gh, repo: REPO, shas: historyOf({ gh, repo: REPO, base: pull.base.ref, head: HEAD_SHA }) });
+  const comments = String(gh(['api', '--paginate', `repos/${REPO}/issues/${PR_NUMBER}/comments`, '--jq', '.[]|{id,body}|tojson'])).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  report({
+    affected, graph, statuses: fresh, account, results, headSha: HEAD_SHA, runUrl: RUN_URL, comments,
+    post: (action, body, id) => (action === 'update'
+      ? gh(['api', '-X', 'PATCH', `repos/${REPO}/issues/comments/${id}`, '-f', `body=${body}`])
+      : gh(['api', '-X', 'POST', `repos/${REPO}/issues/${PR_NUMBER}/comments`, '-f', `body=${body}`])),
+  });
   if (Object.values(results).some((r) => r === 'failed' || r === 'notrun')) process.exitCode = 1;
 }
 

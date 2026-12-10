@@ -29,10 +29,10 @@ jobs:
     # A pull request from a fork is never tested here: the job runs the pull request's code. The reusable job checks it again from the API. A pull request into the default branch is tested
     # only when it is a candidate's (`candidate/**`): an ordinary one is a feature branch's, whose Tasks were tested on their way in.
     if: ${{ github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.base.ref != github.event.repository.default_branch || startsWith(github.head_ref, 'candidate/'))) }}
-    # statuses: write is what records a cluster's result on the head; the pull request is read for its head and its commits. No other grant.
+    # statuses: write records a cluster's result on the head; pull-requests: write keeps the one comment and posts the failure notes. No other grant.
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write
       statuses: write
     uses: NXD-Solutions/.github/.github/workflows/landing-test-check.yml@main
     with:

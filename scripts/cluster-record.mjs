@@ -31,7 +31,7 @@ export function describe({ result, key, seconds, waitsOn }) {
 export function parse(status) {
   const cluster = clusterOfContext(status.context);
   if (cluster === null) return null;
-  const m = /^(pending|running|passed|failed|did not finish|not run|no test) key=([0-9a-f]+)(?: (\d+)s)?(?: waits on (.+))?$/.exec(String(status.description ?? ''));
+  const m = /^(pending|running|passed|failed|did not finish|not run|no test) key=(\S+)(?: (\d+)s)?(?: waits on (.+))?$/.exec(String(status.description ?? ''));
   if (!m) return null;
   const result = Object.keys(WORDS).find((k) => WORDS[k].word === m[1]);
   if (WORDS[result].state !== status.state) return null; // a status whose state disagrees with its words is no record
