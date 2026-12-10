@@ -236,3 +236,11 @@ test('the key\'s list of distributed content is the distribution\'s own: every .
   assert.equal(isDistributed('.github/workflows/landing-gate.yml'), false);
   assert.equal(isDistributed('.github/workflows/ci.yml'), false);
 });
+
+test('the caller tests a pull request into any branch from this repository, never a fork\'s: the plan is the base\'s, every cluster into the default branch and the affected ones elsewhere', () => {
+  const caller = readFileSync(new URL('../distributed/landing-test.yml', import.meta.url), 'utf8');
+  assert.doesNotMatch(caller, /branches-ignore/);
+  assert.doesNotMatch(caller, /candidate\//, 'a feature\'s pull request into main is tested like a candidate\'s');
+  assert.match(caller, /head\.repo\.full_name == github\.repository/);
+  assert.match(readFileSync(new URL('../scripts/landing-test.mjs', import.meta.url), 'utf8'), /const all = pull\.base\.ref === defaultBranch/);
+});
