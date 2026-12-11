@@ -129,11 +129,14 @@ export function standsFailure({ note, notes, session, sessionOf, since }) {
   const findings = parseFindings(note.body);
   const answers = parseAnswers(notes, { afterId: note.id, session, sessionOf });
   const answered = (f) => answers.some((a) => a.id === f.id && since.commits.some((sha) => sha.toLowerCase().startsWith(a.commit)));
-  const open = findings.filter((f) => !answered(f)).map((f) => f.id);
-  if (open.length > 0) return `${open.join(', ')} of its note ${open.length === 1 ? 'is' : 'are'} not answered on the pull request: a literal "**Answers:** F<n>, <commit>" line from the author's session, naming a commit made after the review`;
+  // The first path: every change lies outside what the reviewer checked, whatever the findings (NXD-Solutions/.github#492).
   const within = touched(checked, since);
   if (within.length === 0) return null;
-  const named = findings.flatMap((f) => f.where);
-  if (findings.length > 0 && since.files.every((file) => covered(named, since, file))) return null;
-  return `a change since the reviewed head lies within what the reviewer checked: ${within.join(', ')}; it needs a new review`;
+  // The second path: every change lies in what an answered finding's **Where:** names.
+  const answeredFindings = findings.filter(answered);
+  const named = answeredFindings.flatMap((f) => f.where);
+  if (answeredFindings.length > 0 && since.files.every((file) => covered(named, since, file))) return null;
+  const open = findings.filter((f) => !answered(f)).map((f) => f.id);
+  const unanswered = open.length === 0 ? '' : `; ${open.join(', ')} of its note ${open.length === 1 ? 'is' : 'are'} not answered on the pull request: a literal "**Answers:** F<n>, <commit>" line from the author's session, naming a commit made after the review`;
+  return `a change since the reviewed head lies within what the reviewer checked: ${within.join(', ')}; it needs a new review${unanswered}`;
 }

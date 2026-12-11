@@ -85,14 +85,24 @@ test('Mutation of Guarantee 3: an answer from the reviewer or another session, p
   assert.equal(approvalFails([note(10, base), answer(11, ok), note(12, { answer: 'changes requested' })], since(['a.md'])), true, 'the reviewer\'s newer note decides');
 });
 
-test('Guarantee 4: an approval at an earlier head is returned while a finding of its note is unanswered, and a reopened finding is the reviewer\'s newer `changes requested`, which decides as today', () => {
-  const unanswered = [note(10, { checked: 'src/**', findings: finding('F1', 'a.md') + finding('F2', 'a.md') }), answer(11, `**Answers:** F1, ${FIX}`)];
-  const r = verdict(unanswered, since(['docs/x.md']));
-  assert.match(r.failures[0].detail, /F2 .* not answered/);
-  assert.doesNotMatch(r.failures[0].detail, /F1 /);
-  const answered = [note(10, { checked: 'src/**', findings: finding('F1', 'a.md') }), answer(11, `**Answers:** F1, ${FIX}`)];
-  assert.equal(approvalFails(answered, since(['docs/x.md'])), false);
-  assert.equal(approvalFails([...answered, note(12, { answer: 'changes requested', head: HEAD })], since(['docs/x.md'])), true, 'a reopened finding');
+test('NXD-Solutions/.github#492 Guarantee 1: an approval stands when every change lies outside its **Checked:**, whether or not its findings are answered; a reopened finding is the reviewer\'s newer `changes requested`, which decides as today', () => {
+  const unanswered = [note(10, { checked: 'a.md', findings: finding('F1', 'a.md') })];
+  assert.equal(approvalFails(unanswered, since(['c.md'])), false, 'the Case: an unanswered finding, a change to c.md only');
+  const partly = [note(10, { checked: 'src/**', findings: finding('F1', 'a.md') + finding('F2', 'a.md') }), answer(11, `**Answers:** F1, ${FIX}`)];
+  assert.equal(approvalFails(partly, since(['docs/x.md'])), false, 'one finding answered, one not, the change outside');
+  assert.equal(approvalFails([...partly, note(12, { answer: 'changes requested', head: HEAD })], since(['docs/x.md'])), true, 'a reopened finding');
+});
+
+test('NXD-Solutions/.github#492 Guarantee 2: a change inside **Checked:** stands only within what answered findings name, and the refusal names the unanswered finding', () => {
+  const base = { checked: 'a.md', findings: finding('F1', 'a.md') };
+  assert.equal(approvalFails([note(10, base), answer(11, `**Answers:** F1, ${FIX}`)], since(['a.md'])), false, 'answered: it stands');
+  const r = verdict([note(10, base)], since(['a.md']));
+  assert.match(r.failures[0].detail, /F1 .* not answered/, 'unanswered: refused, naming F1');
+  // Mutation: counting an unanswered finding's **Where:** would admit this one.
+  const two = [note(10, { checked: 'a.md, b.md', findings: finding('F1', 'a.md') + finding('F2', 'b.md') }), answer(11, `**Answers:** F1, ${FIX}`)];
+  assert.equal(approvalFails(two, since(['a.md', 'b.md'])), true, 'b.md lies only in what the unanswered F2 names');
+  assert.match(verdict(two, since(['a.md', 'b.md'])).failures[0].detail, /F2 .* not answered/);
+  assert.doesNotMatch(verdict(two, since(['a.md', 'b.md'])).failures[0].detail, /F1 /);
 });
 
 test('Mutation of Guarantee 4: the unanswered-finding condition applies only to the earlier-head path, so an approval at the present head with an open finding is admitted as today', () => {
