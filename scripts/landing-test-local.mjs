@@ -1,7 +1,7 @@
 // The landing test, run on the machine of the session that made the change (NXD-Solutions/.github#467, NXD-Solutions/dna#2513; the principal's word, 2026-12-10): a fresh checkout of the
 // pull request's own head, then the same run the workflow makes (`landing-test.mjs`): the clusters without a pass at their key are tested, each result is recorded as a `landing-test/<cluster>`
-// commit status, and the one comment and the failure notes are rebuilt. It records as the login `gh` is signed in as; admission reads that login when the repository's variable
-// `LANDING_TEST_ACCOUNT` names it beside the workflow's bot (`github-actions[bot],<login>`).
+// commit status, and the one comment and the failure notes are rebuilt. It records as the login `gh` is signed in as, and admission counts the pass whoever recorded it
+// (NXD-Solutions/.github#490).
 //
 // Usage: node .claude/scripts/landing-test/landing-test-local.mjs <owner/repo> <pull request number> [--force <cluster>[,<cluster>]]
 // From any subscriber: the distribution copies it, with what it imports, to that folder (NXD-Solutions/.github#478). The checkout it tests is the pull request's own, never the folder it runs from.
@@ -36,7 +36,7 @@ export async function localRun({ repo, number, force = '', env = process.env, gh
     process.env.NPM_CONFIG_USERCONFIG = npmrc;
     await runMain({
       ...env, REPO: repo, PR_NUMBER: String(number), HEAD_SHA: head, FORCE_CLUSTERS: force,
-      LANDING_TEST_ACCOUNT: env.LANDING_TEST_ACCOUNT || `${login},github-actions[bot]`, LANDING_TEST_POSTER: login,
+      LANDING_TEST_POSTER: login,
     });
   } finally {
     delete process.env.NPM_CONFIG_USERCONFIG;

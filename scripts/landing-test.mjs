@@ -1,6 +1,6 @@
 // The test of a pull request's clusters (NXD-Solutions/.github#467, NXD-Solutions/dna#2513): on the pull request's own head in a fresh checkout, it finds the clusters, computes each one's
 // input key, skips every cluster that already has a pass at its key among the pull request's commits, and tests the rest in dependency order. Each cluster's result is one commit status
-// (`cluster-record.mjs`), written only here, by the workflow's own account. A cluster that uses a failed one is `not run`, never run on code known to be broken, while the independent
+// (`cluster-record.mjs`), written only here: by the workflow's bot, or on a session's own machine as the person. A cluster that uses a failed one is `not run`, never run on code known to be broken, while the independent
 // ones keep running. The run is a function of injected readers and writers, so the suite holds no GitHub call and starts no test.
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
@@ -9,23 +9,23 @@ import { readFileSync } from 'node:fs';
 import { clusterGraph, runOrder, affectedClusters, testedOf, ROOT } from './clusters.mjs';
 import { graphAt, historyOf, recordsOn } from './cluster-read.mjs';
 import { report } from './landing-test-report.mjs';
-import { accountsOf, contextOf, describe, passAmong } from './cluster-record.mjs';
+import { contextOf, describe, passAmong } from './cluster-record.mjs';
 
 // What a run does with each cluster, in the order it will be handled: skip (a pass stands at its key), notest, or run. `forced` clusters run whatever stands.
-export function planOf({ graph, statuses, account, forced = [], affected = null }) {
+export function planOf({ graph, statuses, forced = [], affected = null }) {
   return runOrder(graph).map((cluster) => {
     const { key, test } = graph[cluster];
     // A cluster the pull request does not affect is neither run nor recorded: its key is the branch's, and the branch's own test stands for it.
     if (affected !== null && !affected.includes(cluster) && !forced.includes(cluster)) return { cluster, key, action: 'unaffected' };
     if (forced.includes(cluster)) return { cluster, key, action: test === null ? 'notest' : 'run' };
-    if (passAmong(statuses, { cluster, key, account })) return { cluster, key, action: 'skip' };
+    if (passAmong(statuses, { cluster, key })) return { cluster, key, action: 'skip' };
     return { cluster, key, action: test === null ? 'notest' : 'run' };
   });
 }
 
-// run({ graph, statuses, account, head, io }) → { plan, results }. io: { post(status), test(cluster) → { ok, seconds }, log(line) }; the status is { context, state, description }.
-export async function runClusters({ graph, statuses, account, forced = [], affected = null, io }) {
-  const plan = planOf({ graph, statuses, account, forced, affected });
+// run({ graph, statuses, head, io }) → { plan, results }. io: { post(status), test(cluster) → { ok, seconds }, log(line) }; the status is { context, state, description }.
+export async function runClusters({ graph, statuses, forced = [], affected = null, io }) {
+  const plan = planOf({ graph, statuses, forced, affected });
   const results = {};
   const post = (cluster, fields) => io.post({ context: contextOf(cluster), ...describe({ key: graph[cluster].key, ...fields }) });
   for (const p of plan) {
@@ -82,9 +82,8 @@ function testNpm(cwd, folder, { install, minutes }) {
 
 export async function main(env = process.env) {
   const { REPO, PR_NUMBER, HEAD_SHA, FORCE_CLUSTERS, RUN_URL } = env;
-  // The accounts whose passes are read (`LANDING_TEST_ACCOUNT`, comma separated), and the one this run records as: the workflow's bot, or on a session's own machine the person's login.
-  const account = accountsOf(env.LANDING_TEST_ACCOUNT || 'github-actions[bot]');
-  const poster = env.LANDING_TEST_POSTER || account[0];
+  // The account this run records as: the workflow's bot, or on a session's own machine the person's login. Whoever it is, its pass counts (NXD-Solutions/.github#490).
+  const poster = env.LANDING_TEST_POSTER || 'github-actions[bot]';
   const runtime = `node${env.LANDING_TEST_NODE || '24'}`;
   const minutes = Number(env.LANDING_TEST_TIMEOUT_MINUTES || 55);
   const cwd = process.cwd();
@@ -114,12 +113,12 @@ export async function main(env = process.env) {
   // A cancelled job (a newer commit) ends the cluster that was running as `did not finish`, never leaves it `running`.
   const unfinished = () => { if (io.running) { try { io.post({ context: contextOf(io.running), ...describe({ result: 'unfinished', key: graph[io.running].key }) }); } catch { /* the run is ending */ } } process.exit(1); };
   process.on('SIGTERM', unfinished); process.on('SIGINT', unfinished);
-  const { results } = await runClusters({ graph, statuses, account, affected, forced: String(FORCE_CLUSTERS ?? '').split(',').map((s) => s.trim()).filter(Boolean), io });
+  const { results } = await runClusters({ graph, statuses, affected, forced: String(FORCE_CLUSTERS ?? '').split(',').map((s) => s.trim()).filter(Boolean), io });
   // The comment and the failure notes are rebuilt from the records the run just wrote, read again: the statuses decide each row, never this run's memory of them.
   const fresh = recordsOn({ gh, repo: REPO, shas: historyOf({ gh, repo: REPO, base: pull.base.ref, head: HEAD_SHA }) });
   const comments = String(gh(['api', '--paginate', `repos/${REPO}/issues/${PR_NUMBER}/comments`, '--jq', '.[]|{id,body}|tojson'])).split('\n').filter(Boolean).map((l) => JSON.parse(l));
   report({
-    affected, graph, statuses: [...fresh, ...own], account, results, headSha: HEAD_SHA, runUrl: RUN_URL, comments,
+    affected, graph, statuses: [...fresh, ...own], results, headSha: HEAD_SHA, runUrl: RUN_URL, comments,
     post: (action, body, id) => (action === 'update'
       ? gh(['api', '-X', 'PATCH', `repos/${REPO}/issues/comments/${id}`, '-f', `body=${body}`])
       : gh(['api', '-X', 'POST', `repos/${REPO}/issues/${PR_NUMBER}/comments`, '-f', `body=${body}`])),

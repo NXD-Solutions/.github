@@ -114,12 +114,12 @@ test('Guarantee 1 (Case): a run stops after three of five clusters; restarted on
   const first = recorder();
   let count = 0;
   first.io.test = async () => { count += 1; if (count === 4) throw new Error('the machine was switched off'); return { ok: true, seconds: 1 }; };
-  await assert.rejects(runClusters({ graph, statuses: [], account: ACCOUNT, io: first.io }), /switched off/);
+  await assert.rejects(runClusters({ graph, statuses: [], io: first.io }), /switched off/);
   const stored = first.posted; // the statuses the first run left on the head
   const second = recorder();
   const tested = [];
   second.io.test = async (c) => { tested.push(c); return { ok: true, seconds: 1 }; };
-  await runClusters({ graph, statuses: stored, account: ACCOUNT, io: second.io });
+  await runClusters({ graph, statuses: stored, io: second.io });
   assert.deepEqual(tested, ['pkgs/d', 'pkgs/e'], 'the three that passed are skipped; the one that was running reruns, and the last');
   assert.match(second.log.join('\n'), /skipping pkgs\/a: a pass stands at key/);
 });
@@ -127,22 +127,23 @@ test('Guarantee 1 (Case): a run stops after three of five clusters; restarted on
 test('Mutation of Guarantee 1: a restarted run that reruns a cluster whose key already passed, or that skips one whose key has no pass', async () => {
   const graph = graphOf(FIVE);
   const passed = (cluster, key, creator = ACCOUNT) => ({ id: 5, ...describe({ result: 'passed', key, seconds: 1 }), context: contextOf(cluster), creator });
-  const plan = (statuses) => planOf({ graph, statuses, account: ACCOUNT }).map((p) => `${p.cluster}:${p.action}`);
+  const plan = (statuses) => planOf({ graph, statuses }).map((p) => `${p.cluster}:${p.action}`);
   assert.deepEqual(plan([passed('pkgs/a', graph['pkgs/a'].key)]).slice(0, 2), ['pkgs/a:skip', 'pkgs/b:run']);
   assert.deepEqual(plan([passed('pkgs/a', 'a-key-that-moved')]).slice(0, 1), ['pkgs/a:run'], 'a pass at another key is no pass');
-  assert.deepEqual(planOf({ graph, statuses: [passed('pkgs/a', graph['pkgs/a'].key)], account: ACCOUNT, forced: ['pkgs/a'] })[0].action, 'run', 'a cluster set back to pending runs');
+  assert.deepEqual(planOf({ graph, statuses: [passed('pkgs/a', graph['pkgs/a'].key)], forced: ['pkgs/a'] })[0].action, 'run', 'a cluster set back to pending runs');
 });
 
-test('Guarantee 4: a pass counts only when the workflow\'s own account recorded it, and the newest record at the key decides, so a rerun that is asked for really runs', () => {
+test('NXD-Solutions/.github#490 Guarantee 1: a pass counts whoever recorded it, and the newest record at the key decides, so a rerun that is asked for really runs', () => {
   const graph = graphOf(FIVE);
   const key = graph['pkgs/a'].key;
   const rec = (result, id, creator = ACCOUNT) => ({ id, ...describe({ result, key, seconds: 1 }), context: contextOf('pkgs/a'), creator });
-  assert.equal(passAmong([rec('passed', 1)], { cluster: 'pkgs/a', key, account: ACCOUNT }), true);
-  assert.equal(passAmong([rec('passed', 1, 'peter-sixhoj')], { cluster: 'pkgs/a', key, account: ACCOUNT }), false, 'a session\'s token writes as the person: its pass is ignored');
-  assert.equal(passAmong([rec('passed', 1), rec('running', 2)], { cluster: 'pkgs/a', key, account: ACCOUNT }), false, 'a later run in progress at the same key: no pass stands');
-  assert.equal(passAmong([rec('passed', 1), rec('failed', 2)], { cluster: 'pkgs/a', key, account: ACCOUNT }), false);
-  assert.equal(passAmong([rec('failed', 1), rec('passed', 2)], { cluster: 'pkgs/a', key, account: ACCOUNT }), true, 'a flaky failure then a pass at the same key');
-  assert.equal(passAmong([rec('notest', 1)], { cluster: 'pkgs/a', key, account: ACCOUNT }), true, 'no test is satisfied');
+  assert.equal(passAmong([rec('passed', 1)], { cluster: 'pkgs/a', key }), true);
+  assert.equal(passAmong([rec('passed', 1, 'a-team-member')], { cluster: 'pkgs/a', key }), true, 'a session\'s token writes as the person: its pass counts');
+  assert.equal(passAmong([rec('passed', 1, 'a-team-member'), rec('failed', 2)], { cluster: 'pkgs/a', key }), false, 'the newest record decides, whoever wrote each');
+  assert.equal(passAmong([rec('passed', 1), rec('running', 2)], { cluster: 'pkgs/a', key }), false, 'a later run in progress at the same key: no pass stands');
+  assert.equal(passAmong([rec('passed', 1), rec('failed', 2)], { cluster: 'pkgs/a', key }), false);
+  assert.equal(passAmong([rec('failed', 1), rec('passed', 2)], { cluster: 'pkgs/a', key }), true, 'a flaky failure then a pass at the same key');
+  assert.equal(passAmong([rec('notest', 1)], { cluster: 'pkgs/a', key }), true, 'no test is satisfied');
 });
 
 test('Guarantee 7: a cluster that uses a failed one reads `not run` and is never run on code known to be broken, while the independent clusters keep running', async () => {
@@ -151,7 +152,7 @@ test('Guarantee 7: a cluster that uses a failed one reads `not run` and is never
   const r = recorder();
   const tested = [];
   r.io.test = async (c) => { tested.push(c); return { ok: c !== 'packages/lib', seconds: 2 }; };
-  const { results } = await runClusters({ graph, statuses: [], account: ACCOUNT, io: r.io });
+  const { results } = await runClusters({ graph, statuses: [], io: r.io });
   assert.deepEqual([...tested].sort(), ['packages/lib', 'services/tasks'], 'lib fails, tasks (independent) still runs, web does not');
   assert.ok(!tested.includes('apps/web'));
   assert.equal(results['apps/web'], 'notrun');
@@ -166,7 +167,7 @@ test('Mutation of Guarantee 7: a dependent cluster run after its dependency fail
   const graph = graphOf(BASE);
   const r = recorder(); const tested = [];
   r.io.test = async (c) => { tested.push(c); return { ok: c !== 'packages/lib', seconds: 1 }; };
-  await runClusters({ graph, statuses: [], account: ACCOUNT, io: r.io });
+  await runClusters({ graph, statuses: [], io: r.io });
   assert.ok(tested.includes('services/tasks'), 'the independent cluster ran');
   assert.ok(!tested.includes('apps/web'), 'the dependent one did not');
 });
@@ -176,7 +177,7 @@ test('Guarantee 10: the run prints which cluster it is testing as it starts each
   const r = recorder(); const order = [];
   r.io.log = (l) => order.push(`log:${l}`);
   r.io.test = async (c) => { order.push(`test:${c}`); return { ok: true, seconds: 1 }; };
-  await runClusters({ graph, statuses: [], account: ACCOUNT, io: r.io });
+  await runClusters({ graph, statuses: [], io: r.io });
   for (const c of ['a', 'b', 'c', 'd', 'e']) assert.ok(order.indexOf(`log:testing pkgs/${c}`) >= 0 && order.indexOf(`log:testing pkgs/${c}`) < order.indexOf(`test:pkgs/${c}`), c);
 });
 
@@ -185,7 +186,7 @@ test('the plan shows every cluster to run as pending before the first starts, a 
   const graph = graphOf(files);
   const r = recorder(); const tested = [];
   r.io.test = async (c) => { tested.push(c); return { ok: true, seconds: 7.4 }; };
-  await runClusters({ graph, statuses: [], account: ACCOUNT, io: r.io });
+  await runClusters({ graph, statuses: [], io: r.io });
   assert.ok(!tested.includes('tools/notest'));
   const words = (c) => r.posted.filter((s) => s.context === contextOf(c)).map((s) => s.description.split(' ')[0] + (s.description.includes(' 7s') ? '@7s' : ''));
   assert.deepEqual(words('tools/notest'), ['no']);
@@ -196,7 +197,7 @@ test('the plan shows every cluster to run as pending before the first starts, a 
 
 test('a cluster the pull request does not affect is neither run nor recorded, and one named for a rerun runs whatever it affects', () => {
   const graph = graphOf(BASE);
-  const plan = (extra) => planOf({ graph, statuses: [], account: ACCOUNT, ...extra }).map((p) => `${p.cluster}:${p.action}`);
+  const plan = (extra) => planOf({ graph, statuses: [], ...extra }).map((p) => `${p.cluster}:${p.action}`);
   assert.deepEqual(plan({ affected: ['packages/lib'] }), ['packages/lib:run', 'apps/web:unaffected', 'services/tasks:unaffected'].sort((a, b) => a.localeCompare(b)).sort((a) => (a.startsWith('packages/lib') ? -1 : 0)));
   assert.ok(plan({ affected: [], forced: ['services/tasks'] }).includes('services/tasks:run'));
 });

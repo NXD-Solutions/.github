@@ -1,6 +1,6 @@
 // The per-cluster record (NXD-Solutions/.github#467): one commit status per cluster, `landing-test/<cluster>`, on the head the run tested. Its description holds the cluster's input key, its
-// state and its wall time, so admission reads a pass from the status alone, never from a comment. Only the workflow's own account writes it, and admission reads a record only from that
-// account (a session's token writes as the person), so no session can record a pass; the creator check is the read's, `passAmong` below.
+// state and its wall time, so admission reads a pass from the status alone, never from a comment. A pass counts whoever recorded it (NXD-Solutions/.github#490): writing a commit status
+// takes write access to the repository, so only someone given access can record one.
 
 export const CONTEXT_PREFIX = 'landing-test/';
 export const DESCRIPTION_MAX = 140;
@@ -38,14 +38,11 @@ export function parse(status) {
   return { cluster, result, key: m[2], seconds: m[3] === undefined ? undefined : Number(m[3]), waitsOn: m[4], creator: status.creator ?? null, id: status.id ?? 0 };
 }
 
-// Is there a pass for this cluster at this key among the statuses of a pull request's commits? Each status is { id, context, state, description, creator }. Only the workflow's own account
-// is read. The NEWEST record at the key decides, over every commit: a pass is `passed` or `no test`, and a later `running`, `failed` or `pending` (a rerun, or a cluster set back to
+// Is there a pass for this cluster at this key among the statuses of a pull request's commits? Each status is { id, context, state, description, creator }. Whoever
+// recorded it, the NEWEST record at the key decides, over every commit: a pass is `passed` or `no test`, and a later `running`, `failed` or `pending` (a rerun, or a cluster set back to
 // pending) at the same key means it no longer stands, so a rerun that is asked for really runs.
-// The accounts whose records are read: one name, or several separated by commas (the workflow's bot, and the login a session's own machine records as). The first is the one a run writes as.
-export const accountsOf = (account) => (Array.isArray(account) ? account : String(account ?? '').split(',')).map((a) => a.trim()).filter(Boolean);
-
-export function passAmong(statuses, { cluster, key, account }) {
-  const records = (statuses ?? []).map((s) => parse(s)).filter((r) => r !== null && r.cluster === cluster && r.key === key && accountsOf(account).includes(r.creator));
+export function passAmong(statuses, { cluster, key }) {
+  const records = (statuses ?? []).map((s) => parse(s)).filter((r) => r !== null && r.cluster === cluster && r.key === key);
   if (records.length === 0) return false;
   const newest = records.reduce((a, b) => (b.id > a.id ? b : a));
   return ['passed', 'notest'].includes(newest.result);
@@ -53,6 +50,6 @@ export function passAmong(statuses, { cluster, key, account }) {
 
 // The clusters in `affected` that lack a pass at their present key, as sentences. A cluster with no test has nothing to pass and is satisfied; one whose uses could not be read is held to
 // its key all the same (that key holds the whole repository).
-export function missingPasses({ graph, affected, statuses, account }) {
-  return affected.filter((c) => graph[c].test !== null && !passAmong(statuses, { cluster: c, key: graph[c].key, account }));
+export function missingPasses({ graph, affected, statuses }) {
+  return affected.filter((c) => graph[c].test !== null && !passAmong(statuses, { cluster: c, key: graph[c].key }));
 }
