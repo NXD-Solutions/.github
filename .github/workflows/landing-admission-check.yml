@@ -69,5 +69,4 @@ jobs:
           LANDING_REQUIRED_CHECKS: ${{ vars.LANDING_REQUIRED_CHECKS }}
           LANDING_TEST_NODE: ${{ vars.LANDING_TEST_NODE }}
           LANDING_DISTRIBUTED_TESTED: ${{ vars.LANDING_DISTRIBUTED_TESTED }}
-          LANDING_TEST_ACCOUNT: ${{ vars.LANDING_TEST_ACCOUNT }}
         run: node .github-landing-admission/scripts/landing-admission.mjs

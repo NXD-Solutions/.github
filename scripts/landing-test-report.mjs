@@ -1,13 +1,13 @@
 // What a pull request shows of its test (NXD-Solutions/.github#467): one comment rebuilt whole from the recorded statuses after each run, and one note per failed cluster that is never
 // overwritten. The comment is never the record: a merge can change a line the run did not touch, so no line is edited, and the statuses decide each cluster's row.
-import { parse, accountsOf } from './cluster-record.mjs';
+import { parse } from './cluster-record.mjs';
 
 export const MARKER = '<!-- landing-test -->';
 export const FAILURE_SESSION = 'landing-gate';
 
-// The record that decides a cluster's row: the newest one at its present key, from the workflow's own account, over every commit of the history; none means the cluster has not started.
-export function rowOf({ cluster, key, statuses, account }) {
-  const records = (statuses ?? []).map((s) => parse(s)).filter((r) => r !== null && r.cluster === cluster && r.key === key && accountsOf(account).includes(r.creator));
+// The record that decides a cluster's row: the newest one at its present key, whoever recorded it, over every commit of the history; none means the cluster has not started.
+export function rowOf({ cluster, key, statuses }) {
+  const records = (statuses ?? []).map((s) => parse(s)).filter((r) => r !== null && r.cluster === cluster && r.key === key);
   return records.length === 0 ? { cluster, result: 'pending', seconds: undefined } : records.reduce((a, b) => (b.id > a.id ? b : a));
 }
 
@@ -34,8 +34,8 @@ export function failureNote({ cluster, key, headSha, seconds, runUrl }) {
 }
 
 // What a run posts after it ends: the rebuilt comment, and a note per cluster this run saw fail. `post(method, path, body)` is the edge.
-export function report({ affected, graph, statuses, account, results, headSha, runUrl, comments, post }) {
-  const rows = affected.map((c) => rowOf({ cluster: c, key: graph[c].key, statuses, account }));
+export function report({ affected, graph, statuses, results, headSha, runUrl, comments, post }) {
+  const rows = affected.map((c) => rowOf({ cluster: c, key: graph[c].key, statuses }));
   const body = commentBody({ rows, headSha, runUrl });
   const plan = planComment(comments, body);
   if (plan.action === 'create') post('create', body);

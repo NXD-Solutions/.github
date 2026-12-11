@@ -141,7 +141,7 @@ test('a pull request returned for lacking an approval is admitted when the appro
   const posted = [];
   const readers = (notes) => ({
     pull: () => ({ headSha: HEAD, baseRef: 'landed/x', headRef: 'feature/y', draft: false, mergeState: 'clean', body: PR_BODY }),
-    adopted: async () => true, testFailure: async () => null, notes: () => notes, checkRuns: () => [green], statuses: () => [], linked: async () => MEETS.linkedIssues, comments: () => [],
+    testFailure: async () => null, notes: () => notes, checkRuns: () => [green], statuses: () => [], linked: async () => MEETS.linkedIssues, comments: () => [],
   });
   const env = { gh: (args) => { posted.push(args); return ''; }, repo: 'NXD-Solutions/x', number: 5, requiredChecks: ['pre-push / build+test'] };
   return run({ ...env, readers: readers([]) }).then(async (first) => {
@@ -156,7 +156,7 @@ test('a pull request returned for lacking an approval is admitted when the appro
 });
 
 test('Mutation: the status stays returned after the approval arrives: a run that does not re-read the notes would post failure twice, which the test above fails on', async () => {
-  const stale = { adopted: async () => true, testFailure: async () => null, pull: () => ({ headSha: HEAD, baseRef: 'landed/x', headRef: 'f', draft: false, mergeState: 'clean', mergeable: true, body: PR_BODY }), notes: () => [], checkRuns: () => [green], statuses: () => [], linked: async () => MEETS.linkedIssues, comments: () => [] };
+  const stale = { testFailure: async () => null, pull: () => ({ headSha: HEAD, baseRef: 'landed/x', headRef: 'f', draft: false, mergeState: 'clean', mergeable: true, body: PR_BODY }), notes: () => [], checkRuns: () => [green], statuses: () => [], linked: async () => MEETS.linkedIssues, comments: () => [] };
   const states = [];
   const gh = (args) => { const s = args.find((x) => x.startsWith('state=')); if (s) states.push(s); return ''; };
   await run({ gh, repo: 'NXD-Solutions/x', number: 5, requiredChecks: ['pre-push / build+test'], readers: stale });

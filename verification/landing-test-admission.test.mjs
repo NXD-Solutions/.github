@@ -68,10 +68,10 @@ test('Mutation of Guarantee 3: a pull request that changes no cluster is admitte
   assert.deepEqual(affectedClusters({ graph: same, baseGraph: same, all: true }), ['a'], 'a move into the default branch lists every cluster');
 });
 
-test('Guarantee 4: a pass counts only when the workflow\'s own account recorded it', async () => {
+test('NXD-Solutions/.github#490 Guarantee 1: admission counts a landing-test pass whichever account recorded it', async () => {
   const web = keyOf(TREES.merge1, 'apps/web'); const lib = keyOf(TREES.merge1, 'packages/lib');
-  const gh = ghFor({ history: { 'landed/x...head1': ['c1'] }, records: { c1: [pass('apps/web', web, 1, 'peter-sixhoj'), pass('packages/lib', lib, 2)] } });
-  assert.match(await failureOf(gh, {}), /for apps\/web:/, 'a session\'s token writes as the person: its pass is ignored');
+  const gh = ghFor({ history: { 'landed/x...head1': ['c1'] }, records: { c1: [pass('apps/web', web, 1, 'a-team-member'), pass('packages/lib', lib, 2)] } });
+  assert.equal(await failureOf(gh, {}), null, 'a pass a team member\'s session recorded counts, like the bot\'s');
 });
 
 test('Guarantee 8: a candidate into the default branch needs a pass for every cluster at its key on its head, among the commits it carries, and only the ones without one are named', async () => {
@@ -109,7 +109,7 @@ test('a pull request with no merge result, a tree GitHub cut short, or more comm
     readers: {
       pull: () => ({ headSha: 'h', baseRef: 'landed/x', headRef: 'f', draft: false, mergeState: 'clean', mergeable: true, body: '', mergeSha: 'm' }),
       notes: () => [], comments: () => [], checkRuns: () => [], statuses: () => [], linked: async () => [{ number: 1 }],
-      adopted: async () => true, testFailure: async () => { throw new Error('HTTP 502'); },
+      testFailure: async () => { throw new Error('HTTP 502'); },
     },
   });
   assert.equal(r.state, 'failure');

@@ -63,7 +63,7 @@ test('Mutation: each of the three conditions alone decides a candidate: dropping
 
 const readersFor = ({ baseRef, headRef, comparison = 'ahead', statuses = MEETS.statuses }) => ({
   pull: () => ({ headSha: HEAD, baseRef, headRef, draft: false, mergeState: 'clean', mergeable: true, body: '**From session:** framework' }),
-  adopted: async () => true, testFailure: async () => null, notes: () => [], comments: () => [], checkRuns: () => [], statuses: () => statuses, compare: () => comparison, keptRemoved: () => [], linked: async () => assert.fail('a candidate asks for no issue'),
+  testFailure: async () => null, notes: () => [], comments: () => [], checkRuns: () => [], statuses: () => statuses, compare: () => comparison, keptRemoved: () => [], linked: async () => assert.fail('a candidate asks for no issue'),
 });
 
 test('a run on a candidate\'s pull request sets one status on its head: success when admitted, and it asks for no approval, no issue and no required checks', async () => {
@@ -118,50 +118,21 @@ test('the caller hears a candidate: pull requests into the default branch, but i
   assert.match(caller, /number: \$\{\{[^}]*\|\| '' \}\}/, 'a push names no pull request: the number is empty');
 });
 
-// ---- a repository that has not adopted the landing test is unchanged (NXD-Solutions/.github#467, the regression its first merge caused) -------------------------------------------------------
+// ---- every repository whose landing admission runs requires the passes (NXD-Solutions/.github#490 Guarantee 2) -------------------------------------------------------
 
-const unadopted = (extra = {}) => ({ ...readersFor({ baseRef: 'main', headRef: 'candidate/c1', statuses: [{ context: 'landing-gate', state: 'success' }] }), adopted: async () => false, testFailure: async () => assert.fail('no cluster pass is read where the caller is not on the default branch'), ...extra });
-
-test('without the landing-test caller on the default branch, a candidate is admitted on the full test\'s landing-gate success, and no cluster pass is read', async () => {
-  const ok = await run({ gh: () => '', repo: 'NXD-Solutions/x', number: 9, requiredChecks: [], readers: unadopted() });
-  assert.equal(ok.state, 'success');
-  const none = await run({ gh: () => '', repo: 'NXD-Solutions/x', number: 9, requiredChecks: [], readers: unadopted({ statuses: () => [] }) });
-  assert.equal(none.state, 'failure');
-  assert.match(none.description, /landing-gate/);
-});
-
-test('without the caller, a pull request into a landing branch is asked for no cluster pass; with it, it is', async () => {
-  const landing = (adopted) => ({
-    pull: () => ({ headSha: HEAD, baseRef: 'landed/x', headRef: 'f', draft: false, mergeState: 'clean', mergeable: true, body: '**From session:** framework', mergeSha: 'm' }),
-    adopted: async () => adopted, testFailure: async () => 'no pass at its key for a', notes: () => [], comments: () => [], checkRuns: () => [], statuses: () => [], linked: async () => [{ number: 1 }],
-  });
-  const without = await run({ gh: () => '', repo: 'NXD-Solutions/x', number: 9, requiredChecks: [], readers: landing(false) });
-  assert.doesNotMatch(without.description, /cluster it affects|no pass at its key/);
-  const withIt = await run({ gh: () => '', repo: 'NXD-Solutions/x', number: 9, requiredChecks: [], readers: landing(true) });
-  assert.match(withIt.description + JSON.stringify(withIt), /cluster it affects|no pass at its key/);
-});
-
-test('a read of whether the caller exists that fails returns the pull request, never admits it', async () => {
-  const r = await run({ gh: () => '', repo: 'NXD-Solutions/x', number: 9, requiredChecks: [], readers: unadopted({ adopted: async () => { throw new Error('HTTP 502'); } }) });
-  assert.equal(r.state, 'failure');
-});
-
-test('a repository adopts the landing test by naming its accounts, with no caller; with neither, it has not (NXD-Solutions/.github#480)', async () => {
-  const readers = (gh) => ghReaders({ repo: 'o/r', number: 1, gh });
-  const noCaller = () => { throw new Error('gh: Not Found (HTTP 404)'); };
+test('NXD-Solutions/.github#490 Guarantee 2: with no account variable and no caller, a candidate is still asked for every cluster\'s pass, and a landing-gate success alone does not admit it', async () => {
   const before = process.env.LANDING_TEST_ACCOUNT;
   try {
     delete process.env.LANDING_TEST_ACCOUNT;
-    assert.equal(await readers(noCaller).adopted({ defaultBranch: 'main' }), false, 'neither the variable nor the caller');
-    assert.equal(await readers(() => '.github/workflows/landing-test.yml').adopted({ defaultBranch: 'main' }), true, 'the caller alone');
-    process.env.LANDING_TEST_ACCOUNT = 'github-actions[bot],peter';
-    assert.equal(await readers(() => assert.fail('the variable decides: no read of the caller')).adopted({ defaultBranch: 'main' }), true, 'the variable alone');
-    process.env.LANDING_TEST_ACCOUNT = '  ';
-    assert.equal(await readers(noCaller).adopted({ defaultBranch: 'main' }), false, 'a blank variable names nothing');
-  } finally { if (before === undefined) delete process.env.LANDING_TEST_ACCOUNT; else process.env.LANDING_TEST_ACCOUNT = before; }
+    const readers = { ...readersFor({ baseRef: 'main', headRef: 'candidate/c1', statuses: [{ context: 'landing-gate', state: 'success' }] }), testFailure: async () => 'no pass at its key for a' };
+    const r = await run({ gh: () => '', repo: 'NXD-Solutions/x', number: 9, requiredChecks: [], readers });
+    assert.equal(r.state, 'failure');
+    assert.match(r.description + JSON.stringify(r), /no pass at its key/);
+  } finally { if (before !== undefined) process.env.LANDING_TEST_ACCOUNT = before; }
 });
 
-test('the admission workflow passes the repository variable LANDING_TEST_ACCOUNT to the script, or the accounts it names are never read (NXD-Solutions/.github#480)', () => {
+test('Mutation of NXD-Solutions/.github#490 Guarantee 2: no reader decides whether a repository adopted the landing test, and the workflow passes no account list', () => {
+  assert.equal('adopted' in ghReaders({ repo: 'o/r', number: 1, gh: () => '' }), false);
   const yml = readFileSync(new URL('../.github/workflows/landing-admission-check.yml', import.meta.url), 'utf8');
-  assert.match(yml, /LANDING_TEST_ACCOUNT: \$\{\{ vars\.LANDING_TEST_ACCOUNT \}\}/);
+  assert.doesNotMatch(yml, /LANDING_TEST_ACCOUNT/);
 });

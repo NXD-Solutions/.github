@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { localRun } from '../scripts/landing-test-local.mjs';
-import { passAmong, accountsOf } from '../scripts/cluster-record.mjs';
+import { passAmong } from '../scripts/cluster-record.mjs';
 
-// Verifies the landing test run on a session's own machine (NXD-Solutions/.github#467): a fresh checkout of the head, recorded as the person, read as a trusted account.
+// Verifies the landing test run on a session's own machine (NXD-Solutions/.github#467): a fresh checkout of the head, recorded as the person, and counted whoever that is.
 
 const pull = (extra = {}) => JSON.stringify({ state: 'open', head: { sha: 'a'.repeat(40), repo: { full_name: 'o/r' } }, base: { repo: { full_name: 'o/r' } }, ...extra });
 const rig = (extra = {}) => {
@@ -28,7 +28,7 @@ test('the Case: a session runs the test of its pull request in a fresh checkout 
   assert.deepEqual(log.removed, ['/work/fresh', '/npm/rc']);
   assert.equal(log.env.HEAD_SHA, 'a'.repeat(40));
   assert.equal(log.env.LANDING_TEST_POSTER, 'peter');
-  assert.equal(log.env.LANDING_TEST_ACCOUNT, 'peter,github-actions[bot]');
+  assert.equal(log.env.LANDING_TEST_ACCOUNT, undefined, 'no list of accounts is passed on (NXD-Solutions/.github#490)');
   assert.equal(log.token, 'sekret', 'the signed-in login\'s token is what the registry gets');
   assert.equal(log.npmrc, '/npm/rc/.npmrc', 'npm, a child of this process, reads it from a config outside the checkout');
   assert.equal(process.env.NPM_CONFIG_USERCONFIG, undefined, 'and the setting ends with the run');
@@ -45,12 +45,9 @@ test('Mutation: a fork\'s pull request, or one that is not open, is never checke
   assert.deepEqual(failing.log.removed, ['/work/fresh', '/npm/rc'], 'the token config is removed too');
 });
 
-test('the repository variable names the accounts whose records admission reads: the bot and the person, and no other login', () => {
+test('NXD-Solutions/.github#490 Guarantee 1: a pass counts whoever recorded it: the person, the workflow or another member', () => {
   const rec = (creator, id = 1) => ({ context: 'landing-test/a', state: 'success', description: 'passed key=k1 1s', creator, id });
-  const account = 'github-actions[bot],peter';
-  assert.deepEqual(accountsOf(account), ['github-actions[bot]', 'peter']);
-  assert.equal(passAmong([rec('peter')], { cluster: 'a', key: 'k1', account }), true, 'a pass the person recorded');
-  assert.equal(passAmong([rec('github-actions[bot]')], { cluster: 'a', key: 'k1', account }), true, 'a pass the workflow recorded');
-  assert.equal(passAmong([rec('mallory')], { cluster: 'a', key: 'k1', account }), false, 'another login is not read');
-  assert.equal(passAmong([rec('peter')], { cluster: 'a', key: 'k1', account: 'github-actions[bot]' }), false, 'with no variable, only the bot is read, as before');
+  assert.equal(passAmong([rec('peter')], { cluster: 'a', key: 'k1' }), true, 'a pass the person recorded');
+  assert.equal(passAmong([rec('github-actions[bot]')], { cluster: 'a', key: 'k1' }), true, 'a pass the workflow recorded');
+  assert.equal(passAmong([rec('a-team-member')], { cluster: 'a', key: 'k1' }), true, 'a pass another member recorded');
 });

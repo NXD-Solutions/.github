@@ -26,8 +26,7 @@ export const CONDITIONS = Object.freeze({
   clean: 'it is clean and not draft',
   // NXD-Solutions/.github#467: every cluster the move affects (into the default branch, every cluster) has a pass at its input key, recorded by the landing test among the pull request's commits.
   test: 'each cluster it affects has a pass at its input key',
-  // A candidate's pull request into the default branch (`candidate/**` head): the tested commit, and main contained in it. The gate is read only in a repository that has not adopted the landing test.
-  gate: 'its head carries the full test\'s landing-gate success',
+  // A candidate's pull request into the default branch (`candidate/**` head): main contained in it.
   ahead: 'main is an ancestor of its head',
   // NXD-Solutions/dna#2378: a file the default branch removed after the landing branch was created stays removed.
   removed: 'it brings back no file the default branch removed after its landing branch was created',
@@ -116,19 +115,14 @@ export function evaluate({ linkedIssues, requiredChecks, checkRuns, statuses = [
   return { admitted: failures.length === 0, failures };
 }
 
-// `landing-gate` is trusted by its name: any writer with `statuses: write` can post it, so the check is only as strong as who may write statuses (the DNA's "trust the sessions" stands).
-// A candidate is admitted when its head carries the full test's `landing-gate` success (the tested commit), the default branch is an ancestor of it (the compare says `ahead` or
+// A candidate is admitted when every cluster has a pass at its key on its head, the default branch is an ancestor of it (the compare says `ahead` or
 // `identical`), and it is not a draft and is clean. It needs no approval at its head (it is reviewed through the reviews of what it carries) and is asked for no issue and no required
 // checks: the first is the existing check every pull request has, the second reaches it through `clean`.
-export function evaluateCandidate({ adopted = true, testFailure = null, statuses = [], comparison, checkRuns, draft, mergeState, mergeable = true, defaultBranch = 'main', kept = [], keptError = null }) {
+export function evaluateCandidate({ testFailure = null, statuses = [], comparison, checkRuns, draft, mergeState, mergeable = true, defaultBranch = 'main', kept = [], keptError = null }) {
   const failures = [];
   const fail = (condition, detail) => detail && failures.push({ condition, detail });
-  // A repository that has not adopted the landing test (no `landing-test.yml` on its default branch) keeps the full test's `landing-gate` success as the candidate's condition; one that has, the clusters' passes.
-  if (adopted) fail(CONDITIONS.test, testFailure);
-  else {
-    const gate = (statuses ?? []).find((s) => s.context === 'landing-gate');
-    fail(CONDITIONS.gate, gate?.state === 'success' ? null : gate ? `landing-gate is ${gate.state} on its head, not success` : 'no landing-gate status on its head: the full test was not run on this commit');
-  }
+  // Every repository whose landing admission runs requires the clusters' passes; no variable or caller decides it (NXD-Solutions/.github#490).
+  fail(CONDITIONS.test, testFailure);
   fail(CONDITIONS.ahead, ['ahead', 'identical'].includes(comparison) ? null : `its head does not contain ${defaultBranch} (the compare says ${comparison ?? 'nothing'})`);
   fail(CONDITIONS.removed, keptError !== null ? `which files ${defaultBranch} removed could not be read (${keptError}), and a candidate is never admitted on a read that failed`
     : kept.length === 0 ? null : `it holds ${kept.join(', ')}, which ${defaultBranch} removed after its landing branch was created: restore ${kept.length === 1 ? 'it' : 'each'} on ${defaultBranch} first, by a pull request into ${defaultBranch} that adds ${kept.length === 1 ? 'it' : 'each'} (a file brought back on purpose goes through ${defaultBranch}), or take ${kept.length === 1 ? 'it' : 'each'} out of the landing branch`);
@@ -236,28 +230,17 @@ export function ghReaders({ repo, number, gh = ghExec, sleep = (ms) => new Promi
       for (const { path: file, headings } of targets) if (changed.has(file)) sections[file] = sectionDiff(text(earlierHead, file), text(headSha, file), headings);
       return { ancestor: true, commits, files, sections };
     },
-    // Whether the repository has adopted the landing test (NXD-Solutions/.github#480): it names the accounts whose passes are read (the variable LANDING_TEST_ACCOUNT, which a run on a session's own machine
-    // needs, so no workflow runs on GitHub's machines), or its caller is on the default branch. A read that fails throws, and the run refuses on it.
-    async adopted({ defaultBranch }) {
-      if ((process.env.LANDING_TEST_ACCOUNT ?? '').trim() !== '') return true;
-      try { gh(['api', `repos/${repo}/contents/.github/workflows/landing-test.yml?ref=${encodeURIComponent(defaultBranch)}`, '--jq', '.path']); return true; } catch (e) {
-        if (/Not Found|404/.test(String(e?.message ?? e))) return false;
-        throw e;
-      }
-    },
     // Each affected cluster's pass at its key on the merge result (a candidate's head, which already contains the default branch), among the commits the head carries beyond the base.
     async testFailure({ kind, baseRef, headSha, mergeSha }) {
       const runtime = `node${process.env.LANDING_TEST_NODE || '24'}`;
       const distributedTested = testedOf(process.env.LANDING_DISTRIBUTED_TESTED);
-      // One account, or several separated by commas: the workflow's bot, and the login the sessions' own machines record as (a repository variable names them).
-      const account = process.env.LANDING_TEST_ACCOUNT || 'github-actions[bot]';
       const ref = kind === 'candidate' ? headSha : mergeSha;
       if (!ref) return 'it has no merge result to read: it does not merge cleanly';
       const graph = graphAt({ gh, repo, ref, runtime, distributedTested });
       const baseGraph = kind === 'candidate' ? null : graphAt({ gh, repo, ref: baseRef, runtime, distributedTested });
       const affected = affectedClusters({ graph, baseGraph, all: kind === 'candidate' });
       const statuses = recordsOn({ gh, repo, shas: historyOf({ gh, repo, base: baseRef, head: headSha }) });
-      const missing = missingPasses({ graph, affected, statuses, account });
+      const missing = missingPasses({ graph, affected, statuses });
       return missing.length === 0 ? null : `no pass at its key for ${missing.join(', ')}: run \`node .claude/scripts/landing-test/landing-test-local.mjs ${repo} ${number}\` on this pull request, which records each on its commits`;
     },
     compare: (baseRef, headSha) => gh(['api', `repos/${repo}/compare/${encodeURIComponent(baseRef)}...${headSha}`, '--jq', '.status']),
@@ -295,11 +278,9 @@ export async function run({ repo, number, requiredChecks, defaultBranch = 'main'
   }
   // The clusters' passes (NXD-Solutions/.github#467): a read that fails is a refusal naming the failure, never an admission.
   let testFailure = null;
-  let adopted = true;
-  try { adopted = await readers.adopted({ defaultBranch }); } catch (e) { testFailure = `whether the repository has adopted the landing test could not be read (${e instanceof Error ? e.message : String(e)})`; }
-  if (adopted && testFailure === null) try { testFailure = await readers.testFailure({ kind, baseRef: pull.baseRef, headSha: pull.headSha, mergeSha: pull.mergeSha }); } catch (e) { testFailure = `the clusters' records could not be read (${e instanceof Error ? e.message : String(e)})`; }
+  try { testFailure = await readers.testFailure({ kind, baseRef: pull.baseRef, headSha: pull.headSha, mergeSha: pull.mergeSha }); } catch (e) { testFailure = `the clusters' records could not be read (${e instanceof Error ? e.message : String(e)})`; }
   const result = kind === 'candidate'
-    ? evaluateCandidate({ adopted, testFailure, statuses, comparison: await readers.compare(pull.baseRef, pull.headSha), checkRuns, draft: pull.draft, mergeState: pull.mergeState, mergeable: pull.mergeable, defaultBranch, kept, keptError })
+    ? evaluateCandidate({ testFailure, statuses, comparison: await readers.compare(pull.baseRef, pull.headSha), checkRuns, draft: pull.draft, mergeState: pull.mergeState, mergeable: pull.mergeable, defaultBranch, kept, keptError })
     : evaluate({ linkedIssues, requiredChecks, checkRuns, statuses, notes, prBody: pull.body, headSha: pull.headSha, draft: pull.draft, mergeState: pull.mergeState, mergeable: pull.mergeable, since, testFailure });
   const { state, description } = statusFor(result, { sha: pull.headSha });
   gh(['api', '-X', 'POST', `repos/${repo}/statuses/${pull.headSha}`, '-f', `state=${state}`, '-f', `context=${CONTEXT}`, '-f', `description=${description}`, '-f', `target_url=https://github.com/${repo}/pull/${number}`]);
