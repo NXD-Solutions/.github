@@ -54,11 +54,19 @@ jobs:
             scripts/clusters.mjs
             scripts/cluster-record.mjs
             scripts/cluster-read.mjs
+            scripts/code-unchanged.mjs
+            package.json
+            package-lock.json
           sparse-checkout-cone-mode: false
 
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
+
+      # TypeScript's parser reads whether a change leaves a cluster's code unchanged (NXD-Solutions/.github#494). Pinned by the lockfile; if it is missing, every change reads as changed.
+      - name: Install the tokenizer
+        working-directory: .github-landing-admission
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
       - name: Evaluate the pull request, set its status, keep its comment
         env:

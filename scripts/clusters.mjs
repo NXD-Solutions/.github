@@ -105,6 +105,8 @@ export function clusterGraph({ entries, manifests, runtime, distributedTested = 
     const text = [`test:${graph[folder].test ?? ''}`, `runtime:${runtime}`, `unreadable:${unreadable}`, ...files.map(line).sort()].join('\n');
     graph[folder].key = createHash('sha256').update(text).digest('hex').slice(0, 20);
     graph[folder].closure = closure;
+    // The paths the key reads, so admission can tell which of a cluster's inputs a pull request changed (NXD-Solutions/.github#494).
+    graph[folder].inputs = files.map((e) => e.path).sort();
   }
   return graph;
 }

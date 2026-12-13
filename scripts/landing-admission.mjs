@@ -5,9 +5,10 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readLinked, scanLinkedBranch } from './pr-names-issue.mjs';
-import { affectedClusters, testedOf } from './clusters.mjs';
+import { affectedClusters, clusterGraph, testedOf } from './clusters.mjs';
 import { missingPasses } from './cluster-record.mjs';
-import { graphAt, historyOf, recordsOn } from './cluster-read.mjs';
+import { treeAt, blobText, historyOf, recordsOn } from './cluster-read.mjs';
+import { differing, unchangedClusters, loadTokenizer } from './code-unchanged.mjs';
 import { standsFailure, parseChecked, parseFindings, headingTargets, sectionDiff } from './review-stands.mjs';
 
 // The one status context; NXD-Solutions/dna#1983's landing script reads exactly this name on the pull request's head. A change to it is a change to that script.
@@ -26,6 +27,7 @@ export const CONDITIONS = Object.freeze({
   clean: 'it is clean and not draft',
   // NXD-Solutions/.github#467: every cluster the move affects (into the default branch, every cluster) has a pass at its input key, recorded by the landing test among the pull request's commits.
   test: 'each cluster it affects has a pass at its input key',
+  // NXD-Solutions/.github#494: into a landing branch, a cluster whose code the pull request leaves unchanged needs no pass; the approval is still required, and the candidate's full test runs it.
   // A candidate's pull request into the default branch (`candidate/**` head): main contained in it.
   ahead: 'main is an ancestor of its head',
   // NXD-Solutions/dna#2378: a file the default branch removed after the landing branch was created stays removed.
@@ -236,11 +238,14 @@ export function ghReaders({ repo, number, gh = ghExec, sleep = (ms) => new Promi
       const distributedTested = testedOf(process.env.LANDING_DISTRIBUTED_TESTED);
       const ref = kind === 'candidate' ? headSha : mergeSha;
       if (!ref) return 'it has no merge result to read: it does not merge cleanly';
-      const graph = graphAt({ gh, repo, ref, runtime, distributedTested });
-      const baseGraph = kind === 'candidate' ? null : graphAt({ gh, repo, ref: baseRef, runtime, distributedTested });
+      const head = treeAt({ gh, repo, ref });
+      const graph = clusterGraph({ ...head, runtime, distributedTested });
+      const base = kind === 'candidate' ? null : treeAt({ gh, repo, ref: baseRef });
+      const baseGraph = base === null ? null : clusterGraph({ ...base, runtime, distributedTested });
       const affected = affectedClusters({ graph, baseGraph, all: kind === 'candidate' });
       const statuses = recordsOn({ gh, repo, shas: historyOf({ gh, repo, base: baseRef, head: headSha }) });
-      const missing = missingPasses({ graph, affected, statuses });
+      const waived = await waivedClusters({ kind, graph, affected, base, head, text: blobText({ gh, repo }) });
+      const missing = missingPasses({ graph, affected: affected.filter((c) => !waived.includes(c)), statuses });
       return missing.length === 0 ? null : `no pass at its key for ${missing.join(', ')}: run \`node .claude/scripts/landing-test/landing-test-local.mjs ${repo} ${number}\` on this pull request, which records each on its commits`;
     },
     compare: (baseRef, headSha) => gh(['api', `repos/${repo}/compare/${encodeURIComponent(baseRef)}...${headSha}`, '--jq', '.status']),
@@ -250,6 +255,15 @@ export function ghReaders({ repo, number, gh = ghExec, sleep = (ms) => new Promi
       return scanLinkedBranch({ repo, headRef }, gh).linked;
     },
   };
+}
+
+// The clusters whose pass is waived (NXD-Solutions/.github#494): on a pull request into a landing branch only, the affected clusters whose code it leaves unchanged, compared between the target's
+// tree and the merge result. A candidate into the default branch gets none, so its full test runs every cluster.
+export async function waivedClusters({ kind, graph, affected, base, head, text, tokenizer = loadTokenizer }) {
+  if (kind !== 'landing' || base === null || affected.length === 0) return [];
+  const ts = await tokenizer();
+  if (!ts) return [];
+  return unchangedClusters({ ts, graph, affected, changes: differing(base.entries, head.entries), text });
 }
 
 export async function run({ repo, number, requiredChecks, defaultBranch = 'main', readers = ghReaders({ repo, number }), gh = ghExec }) {

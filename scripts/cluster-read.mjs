@@ -9,20 +9,29 @@ export const COMMITS_CAP = 600;
 const json = (gh, args) => JSON.parse(gh(args) || 'null');
 const lines = (text) => String(text).split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
-// The graph of a commit (or branch name): every non-tree entry of its recursive tree, and the text of each cluster's manifest. A tree GitHub cut short is not read: it throws, and a caller that
+// A commit's (or branch name's) tree: every non-tree entry with its blob and mode, and the text of each cluster's manifest. A tree GitHub cut short is not read: it throws, and a caller that
 // throws is never admitted.
-export function graphAt({ gh, repo, ref, runtime, distributedTested = [] }) {
+export function treeAt({ gh, repo, ref }) {
   const tree = json(gh, ['api', `repos/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`]);
   if (tree.truncated) throw new Error(`the tree of ${ref} is too large for GitHub to list whole`);
-  const entries = tree.tree.filter((e) => e.type !== 'tree').map((e) => ({ path: e.path, blob: e.sha }));
+  const entries = tree.tree.filter((e) => e.type !== 'tree').map((e) => ({ path: e.path, blob: e.sha, mode: e.mode }));
   const manifestPaths = entries.filter((e) => e.path === 'package.json' || e.path.endsWith('/package.json'));
   const manifests = {};
   for (const m of manifestPaths) {
     const folder = m.path === 'package.json' ? ROOT : m.path.slice(0, -'/package.json'.length);
     manifests[folder] = gh(['api', `repos/${repo}/git/blobs/${m.blob}`, '-H', 'Accept: application/vnd.github.raw+json']);
   }
+  return { entries, manifests };
+}
+
+// The graph of a commit (or branch name), from its tree.
+export function graphAt({ gh, repo, ref, runtime, distributedTested = [] }) {
+  const { entries, manifests } = treeAt({ gh, repo, ref });
   return clusterGraph({ entries, manifests, runtime, distributedTested });
 }
+
+// A file's text by its blob id.
+export const blobText = ({ gh, repo }) => (blob) => gh(['api', `repos/${repo}/git/blobs/${blob}`, '-H', 'Accept: application/vnd.github.raw+json']);
 
 // The commits a head carries that the base does not, oldest first, plus the head itself: the history a pass is looked for in. More than the cap is not read.
 export function historyOf({ gh, repo, base, head }) {

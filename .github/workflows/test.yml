@@ -9,6 +9,8 @@ on:
       # Its own file: without this, a change to the runtime these tests run on
       # -- or to the trigger itself -- merges unexercised.
       - '.github/workflows/test.yml'
+      - 'package.json'
+      - 'package-lock.json'
 
 jobs:
   test:
@@ -20,4 +22,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
+      # TypeScript's parser, which the code-unchanged waiver's tests need (NXD-Solutions/.github#494).
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node --test verification/*.test.mjs
