@@ -2,13 +2,14 @@
 // input key, skips every cluster that already has a pass at its key among the pull request's commits, and tests the rest in dependency order. Each cluster's result is one commit status
 // (`cluster-record.mjs`), written only here: by the workflow's bot, or on a session's own machine as the person. A cluster that uses a failed one is `not run`, never run on code known to be broken, while the independent
 // ones keep running. The run is a function of injected readers and writers, so the suite holds no GitHub call and starts no test.
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { clusterGraph, runOrder, affectedClusters, testedOf, ROOT } from './clusters.mjs';
 import { graphAt, historyOf, recordsOn } from './cluster-read.mjs';
-import { report } from './landing-test-report.mjs';
+import { machineOf, report } from './landing-test-report.mjs';
 import { contextOf, describe, passAmong } from './cluster-record.mjs';
 
 // What a run does with each cluster, in the order it will be handled: skip (a pass stands at its key), notest, or run. `forced` clusters run whatever stands.
@@ -27,6 +28,10 @@ export function planOf({ graph, statuses, forced = [], affected = null }) {
 export async function runClusters({ graph, statuses, forced = [], affected = null, io }) {
   const plan = planOf({ graph, statuses, forced, affected });
   const results = {};
+  // What this run measured: each cluster whose test it ran, with its seconds, and the run's wall time from its first cluster starting to its last finishing (NXD-Solutions/.github#498).
+  const now = io.now ?? Date.now;
+  const measured = {};
+  let first = null, last = null;
   const post = (cluster, fields) => io.post({ context: contextOf(cluster), ...describe({ key: graph[cluster].key, ...fields }) });
   for (const p of plan) {
     if (p.action === 'skip') io.log(`skipping ${p.cluster}: a pass stands at key ${p.key}`);
@@ -40,13 +45,16 @@ export async function runClusters({ graph, statuses, forced = [], affected = nul
     io.log(`testing ${p.cluster}`);
     post(p.cluster, { result: 'running' });
     io.running = p.cluster;
+    first ??= now();
     const { ok, seconds } = await io.test(p.cluster);
+    last = now();
+    measured[p.cluster] = seconds;
     io.running = null;
     post(p.cluster, { result: ok ? 'passed' : 'failed', seconds });
     results[p.cluster] = ok ? 'passed' : 'failed';
     io.log(`${p.cluster}: ${ok ? 'passed' : 'failed'} in ${Math.round(seconds)}s`);
   }
-  return { plan, results };
+  return { plan, results, measured, wallSeconds: first === null ? 0 : (last - first) / 1000 };
 }
 
 // ---- the edge: git, gh and npm. Nothing below is reached by the suite's fixtures.
@@ -113,12 +121,12 @@ export async function main(env = process.env) {
   // A cancelled job (a newer commit) ends the cluster that was running as `did not finish`, never leaves it `running`.
   const unfinished = () => { if (io.running) { try { io.post({ context: contextOf(io.running), ...describe({ result: 'unfinished', key: graph[io.running].key }) }); } catch { /* the run is ending */ } } process.exit(1); };
   process.on('SIGTERM', unfinished); process.on('SIGINT', unfinished);
-  const { results } = await runClusters({ graph, statuses, affected, forced: String(FORCE_CLUSTERS ?? '').split(',').map((s) => s.trim()).filter(Boolean), io });
+  const { results, measured, wallSeconds } = await runClusters({ graph, statuses, affected, forced: String(FORCE_CLUSTERS ?? '').split(',').map((s) => s.trim()).filter(Boolean), io });
   // The comment and the failure notes are rebuilt from the records the run just wrote, read again: the statuses decide each row, never this run's memory of them.
   const fresh = recordsOn({ gh, repo: REPO, shas: historyOf({ gh, repo: REPO, base: pull.base.ref, head: HEAD_SHA }) });
   const comments = String(gh(['api', '--paginate', `repos/${REPO}/issues/${PR_NUMBER}/comments`, '--jq', '.[]|{id,body}|tojson'])).split('\n').filter(Boolean).map((l) => JSON.parse(l));
   report({
-    affected, graph, statuses: [...fresh, ...own], results, headSha: HEAD_SHA, runUrl: RUN_URL, comments,
+    affected, graph, statuses: [...fresh, ...own], results, headSha: HEAD_SHA, runUrl: RUN_URL, comments, run: { machine: machineOf(os), measured, wallSeconds },
     post: (action, body, id) => (action === 'update'
       ? gh(['api', '-X', 'PATCH', `repos/${REPO}/issues/comments/${id}`, '-f', `body=${body}`])
       : gh(['api', '-X', 'POST', `repos/${REPO}/issues/${PR_NUMBER}/comments`, '-f', `body=${body}`])),
