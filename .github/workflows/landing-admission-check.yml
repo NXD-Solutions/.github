@@ -63,9 +63,11 @@ jobs:
         with:
           node-version: '24'
 
-      # TypeScript's parser reads whether a change leaves a cluster's code unchanged (NXD-Solutions/.github#494). Pinned by the lockfile; if it is missing, every change reads as changed.
+      # TypeScript's parser reads whether a change leaves a cluster's code unchanged (NXD-Solutions/.github#494). Pinned by the lockfile. A failed install never stops admission:
+      # without the parser, every change reads as changed and each affected cluster needs its pass.
       - name: Install the tokenizer
         working-directory: .github-landing-admission
+        continue-on-error: true
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
       - name: Evaluate the pull request, set its status, keep its comment
