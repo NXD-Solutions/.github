@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 
 export const ROOT = '.';
 
-// entries: [{ path, blob }] — every tracked file at the commit, `blob` its git object id. manifests: { [folder]: text of that folder's package.json }.
+// entries: [{ path, blob, mode }] — every tracked file at the commit, `blob` its git object id, `mode` its git mode (`100644`, `100755`, `120000`). manifests: { [folder]: text of that folder's package.json }.
 const dirOf = (path) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ROOT);
 const isManifest = (path) => path === 'package.json' || path.endsWith('/package.json');
 
@@ -96,7 +96,8 @@ export function clusterGraph({ entries, manifests, runtime, distributedTested = 
     if (owner !== null) owned[owner].push(e);
     else shared.push(e);
   }
-  const line = (e) => `${e.path}\0${e.blob}`;
+  // A file's mode is an input too (NXD-Solutions/.github#496): carried when it is not an ordinary file's `100644`, so every key over ordinary files stays as it was.
+  const line = (e) => (e.mode && e.mode !== '100644' ? `${e.path}\0${e.blob}\0${e.mode}` : `${e.path}\0${e.blob}`);
   for (const folder of clusters) {
     const closure = closureOf(folder, graph);
     const unreadable = closure.some((f) => graph[f].unreadable);

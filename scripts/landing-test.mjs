@@ -56,7 +56,7 @@ const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8',
 // Every tracked file of the checkout and its git object id; `-z` keeps a path with a space whole.
 export function trackedFiles(cwd) {
   return execFileSync('git', ['ls-files', '-s', '-z'], { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).split('\0').filter(Boolean)
-    .map((line) => { const [meta, file] = [line.slice(0, line.indexOf('\t')), line.slice(line.indexOf('\t') + 1)]; return { path: file, blob: meta.split(' ')[1] }; });
+    .map((line) => { const [meta, file] = [line.slice(0, line.indexOf('\t')), line.slice(line.indexOf('\t') + 1)]; const [mode, blob] = meta.split(' '); return { path: file, blob, mode }; });
 }
 
 export function readManifests(cwd, clusters) {

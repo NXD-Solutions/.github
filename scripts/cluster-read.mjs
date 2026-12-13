@@ -14,7 +14,7 @@ const lines = (text) => String(text).split('\n').filter(Boolean).map((l) => JSON
 export function graphAt({ gh, repo, ref, runtime, distributedTested = [] }) {
   const tree = json(gh, ['api', `repos/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`]);
   if (tree.truncated) throw new Error(`the tree of ${ref} is too large for GitHub to list whole`);
-  const entries = tree.tree.filter((e) => e.type !== 'tree').map((e) => ({ path: e.path, blob: e.sha }));
+  const entries = tree.tree.filter((e) => e.type !== 'tree').map((e) => ({ path: e.path, blob: e.sha, mode: e.mode }));
   const manifestPaths = entries.filter((e) => e.path === 'package.json' || e.path.endsWith('/package.json'));
   const manifests = {};
   for (const m of manifestPaths) {
