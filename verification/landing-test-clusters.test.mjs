@@ -256,3 +256,20 @@ test('the distribution copies the landing test\'s local entry point and exactly 
   assert.ok(yml.indexOf('Copy the landing test') > yml.indexOf('Copy DNA scripts to subscriber'), 'copied before the DNA scripts, whose --delete removes it');
   assert.equal(isDistributed('.claude/scripts/landing-test/landing-test-local.mjs'), true, 'the key must ignore the copy');
 });
+
+test('#498: a run reports the clusters it measured with their seconds and its wall time from its first start to its last finish; a cluster it skipped is not measured', async () => {
+  const graph = graphOf(FIVE);
+  const first = recorder();
+  const done = await runClusters({ graph, statuses: [], io: first.io });
+  assert.deepEqual(Object.keys(done.measured).sort(), ['pkgs/a', 'pkgs/b', 'pkgs/c', 'pkgs/d', 'pkgs/e']);
+  const clock = [1000, 4000]; // the forced cluster's start, then its finish
+  const second = recorder();
+  second.io.now = () => clock.shift();
+  second.io.test = async () => ({ ok: true, seconds: 1 });
+  const partial = await runClusters({ graph, statuses: first.posted, forced: ['pkgs/a'], io: second.io });
+  assert.deepEqual(Object.keys(partial.measured), ['pkgs/a'], 'the four that passed at their keys are skipped, so not measured by this run');
+  assert.equal(partial.wallSeconds, 3, 'first start 1000, last finish 4000');
+  const none = await runClusters({ graph, statuses: first.posted, io: recorder().io });
+  assert.deepEqual(none.measured, {});
+  assert.equal(none.wallSeconds, 0, 'a run that tested nothing has no wall time');
+});
