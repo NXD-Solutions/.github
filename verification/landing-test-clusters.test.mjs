@@ -1,10 +1,14 @@
 import { test } from 'node:test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { graphAt } from '../scripts/cluster-read.mjs';
 import assert from 'node:assert/strict';
 import { EVERY_SUBSCRIBER } from '../scripts/caller-workflows.mjs';
 import { isDistributed, findClusters, clusterGraph, usesOf, runOrder, isRootMarkdown, ROOT } from '../scripts/clusters.mjs';
 import { describe, parse, passAmong, contextOf, DESCRIPTION_MAX } from '../scripts/cluster-record.mjs';
-import { planOf, runClusters } from '../scripts/landing-test.mjs';
+import { planOf, runClusters, trackedFiles } from '../scripts/landing-test.mjs';
 
 // The promise (NXD-Solutions/.github#467 and NXD-Solutions/dna#2513), one test per guarantee of this slice, its Case and its Mutation: the cluster key and the per-cluster record. Fixture
 // reads only: no GitHub call, no test started. That the workflow does what these say is the run of the workflow on a scratch repository, recorded on the issue.
@@ -255,6 +259,27 @@ test('the distribution copies the landing test\'s local entry point and exactly 
   assert.deepEqual(listed, [...closure].sort(), 'the copy list is not the entry point\'s import closure');
   assert.ok(yml.indexOf('Copy the landing test') > yml.indexOf('Copy DNA scripts to subscriber'), 'copied before the DNA scripts, whose --delete removes it');
   assert.equal(isDistributed('.claude/scripts/landing-test/landing-test-local.mjs'), true, 'the key must ignore the copy');
+});
+
+test('NXD-Solutions/.github#496 Guarantee 1: a change to the mode of a file a cluster\'s key reads changes that cluster\'s key, in admission and in the local run alike', () => {
+  const at = (mode) => clusterGraph({ entries: [{ path: 'apps/web/package.json', blob: 'p', mode: '100644' }, { path: 'apps/web/run.sh', blob: 'r', mode }], manifests: { 'apps/web': JSON.stringify({ name: 'web', scripts: { test: 'node --test' } }) }, runtime: 'node24' })['apps/web'].key;
+  assert.notEqual(at('100755'), at('100644'), 'the Case: run.sh made executable changes the key');
+  assert.equal(at('100644'), clusterGraph({ entries: [{ path: 'apps/web/package.json', blob: 'p' }, { path: 'apps/web/run.sh', blob: 'r' }], manifests: { 'apps/web': JSON.stringify({ name: 'web', scripts: { test: 'node --test' } }) }, runtime: 'node24' })['apps/web'].key, 'an ordinary file\'s key is as it was before modes were read');
+  // Both readers agree: the local run's `git ls-files -s` and admission's tree read give the same key, executable bit included.
+  const dir = mkdtempSync(path.join(tmpdir(), 'mode-key-'));
+  const git = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' }).trim();
+  git('init', '-q'); git('config', 'user.email', 't@t'); git('config', 'user.name', 't'); git('config', 'core.autocrlf', 'false');
+  mkdirSync(path.join(dir, 'apps/web'), { recursive: true });
+  writeFileSync(path.join(dir, 'apps/web/package.json'), JSON.stringify({ name: 'web', scripts: { test: 'node --test' } }));
+  writeFileSync(path.join(dir, 'apps/web/run.sh'), 'echo hi\n');
+  git('add', '.'); git('update-index', '--chmod=+x', 'apps/web/run.sh'); git('commit', '-qm', 'x');
+  const local = trackedFiles(dir);
+  assert.equal(local.find((e) => e.path === 'apps/web/run.sh').mode, '100755', 'the local run reads the mode');
+  const tree = git('ls-tree', '-r', 'HEAD').split('\n').map((l) => { const [meta, p] = l.split('\t'); const [mode, type, sha] = meta.split(' '); return { path: p, type, sha, mode }; });
+  const gh = (args) => { const u = args.find((a) => a.startsWith('repos/')); if (/git\/trees\//.test(u)) return JSON.stringify({ truncated: false, tree }); return git('cat-file', '-p', /git\/blobs\/(.+)$/.exec(u)[1]); };
+  const manifests = { 'apps/web': readFileSync(path.join(dir, 'apps/web/package.json'), 'utf8') };
+  assert.equal(graphAt({ gh, repo: 'o/r', ref: 'HEAD', runtime: 'node24' })['apps/web'].key, clusterGraph({ entries: local, manifests, runtime: 'node24' })['apps/web'].key, 'admission and the local run compute the same key');
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test('#498: a run reports the clusters it measured with their seconds and its wall time from its first start to its last finish; a cluster it skipped is not measured', async () => {
