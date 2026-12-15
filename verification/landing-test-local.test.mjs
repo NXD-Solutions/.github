@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import os from 'node:os';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { localRun } from '../scripts/landing-test-local.mjs';
+import { testNpm } from '../scripts/landing-test.mjs';
 import { passAmong } from '../scripts/cluster-record.mjs';
 
 // Verifies the landing test run on a session's own machine (NXD-Solutions/.github#467): a fresh checkout of the head, recorded as the person, and counted whoever that is.
@@ -50,4 +54,15 @@ test('NXD-Solutions/.github#490 Guarantee 1: a pass counts whoever recorded it: 
   assert.equal(passAmong([rec('peter')], { cluster: 'a', key: 'k1' }), true, 'a pass the person recorded');
   assert.equal(passAmong([rec('github-actions[bot]')], { cluster: 'a', key: 'k1' }), true, 'a pass the workflow recorded');
   assert.equal(passAmong([rec('a-team-member')], { cluster: 'a', key: 'k1' }), true, 'a pass another member recorded');
+});
+
+test('NXD-Solutions/.github#500 Guarantee 1: a cluster\'s test run by the landing test sees the REPO, PR_NUMBER and HEAD_SHA the run received', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'cluster-env-'));
+  try {
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'c', version: '1.0.0', scripts: { test: 'node -e "require(\'fs\').writeFileSync(\'seen.json\', JSON.stringify([process.env.REPO, process.env.PR_NUMBER, process.env.HEAD_SHA]))"' } }));
+    const env = { ...process.env, REPO: 'o/r', PR_NUMBER: '7', HEAD_SHA: 'a'.repeat(40) };
+    const r = await testNpm(dir, '.', { install: null, minutes: 1, env });
+    assert.equal(r.ok, true);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(dir, 'seen.json'), 'utf8')), ['o/r', '7', 'a'.repeat(40)]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
