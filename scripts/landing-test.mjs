@@ -73,13 +73,14 @@ export function readManifests(cwd, clusters) {
   return out;
 }
 
-function testNpm(cwd, folder, { install, minutes }) {
+// env: what main() received, so a cluster's test sees the same REPO, PR_NUMBER and HEAD_SHA whichever route started the run (NXD-Solutions/.github#500).
+export function testNpm(cwd, folder, { install, minutes, env = process.env }) {
   const where = path.join(cwd, folder === ROOT ? '' : folder);
   return new Promise((resolve) => {
     const started = Date.now();
     const done = (ok) => resolve({ ok, seconds: (Date.now() - started) / 1000 });
     const step = (args, next) => {
-      const child = spawn('npm', args, { cwd: where, stdio: 'inherit', shell: true });
+      const child = spawn('npm', args, { cwd: where, stdio: 'inherit', shell: true, env });
       const timer = setTimeout(() => child.kill(), minutes * 60 * 1000);
       child.on('exit', (code) => { clearTimeout(timer); if (code === 0) next(); else done(false); });
       child.on('error', () => { clearTimeout(timer); done(false); });
@@ -115,7 +116,7 @@ export async function main(env = process.env) {
     log: (line) => console.log(line),
     post: (status) => { own.push({ ...status, creator: poster, id: Number.MAX_SAFE_INTEGER - 1000000 + own.length }); return gh(['api', '-X', 'POST', `repos/${REPO}/statuses/${HEAD_SHA}`, '-f', `state=${status.state}`, '-f', `context=${status.context}`, '-f', `description=${status.description}`, ...(RUN_URL ? ['-f', `target_url=${RUN_URL}`] : [])]); },
     test: (cluster) => {
-      return testNpm(cwd, cluster, { install: lockfiles.has(cluster === ROOT ? '.' : cluster) ? ['ci', '--no-audit', '--no-fund'] : ['install', '--no-audit', '--no-fund'], minutes });
+      return testNpm(cwd, cluster, { install: lockfiles.has(cluster === ROOT ? '.' : cluster) ? ['ci', '--no-audit', '--no-fund'] : ['install', '--no-audit', '--no-fund'], minutes, env });
     },
   };
   // A cancelled job (a newer commit) ends the cluster that was running as `did not finish`, never leaves it `running`.
