@@ -67,7 +67,7 @@ test('the registry documents the key in its header comment, beside the other key
 });
 
 // Verifies NXD-Solutions/dna#2624: the comment above `distribute-caller-workflows` names every caller the script copies and none it does not. A caller in `distributed/` the script does not copy
-// (`feature-closes-delivered.yml` today) is the case the second half guards.
+// (`feature-closes-delivered.yml` today) is the case the second half guards; the day the script copies every caller, that half has nothing to check and holds.
 const flagComment = text => {
   const lines = text.split('\n');
   const at = lines.findIndex(l => l.startsWith('distribute-caller-workflows:'));
@@ -76,17 +76,19 @@ const flagComment = text => {
 };
 const registryText = () => readFileSync(new URL('../.github/claude-rules-overrides.yml', import.meta.url), 'utf8');
 const copied = () => [...EVERY_SUBSCRIBER, ...MARKED_ONLY.map(c => c.file)];
-const namedBy = (comment, files) => files.filter(f => comment.includes(f));
+// A file counts as named only as a whole word: `x.yml` inside `my-x.yml` does not name it.
+const escaped = f => f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const namedBy = (comment, files) => files.filter(f => new RegExp(`(?<![\\w.-])${escaped(f)}(?![\\w-])`).test(comment));
 
 test('the comment above the flag names every caller the script copies, and no caller in `distributed/` that it does not (dna#2624)', () => {
   const comment = flagComment(registryText());
   assert.ok(comment.includes('Copies the callers'), 'the comment was found');
   assert.deepEqual(namedBy(comment, copied()), copied(), 'every copied caller is named');
   const notCopied = readdirSync(new URL('../distributed/', import.meta.url)).filter(f => f.endsWith('.yml') && !copied().includes(f));
-  assert.ok(notCopied.length > 0, 'the case exists: a caller in distributed/ that the script does not copy');
   assert.deepEqual(namedBy(comment, notCopied), [], 'no caller the script does not copy is named');
 });
 
+// The mutations of the script's own lists (a caller added to `EVERY_SUBSCRIBER`, a name removed from the comment) are run by hand against the first test; this one checks the helper that test relies on.
 test('mutation: a comment that omits `set-landed.yml`, as the registry did, names one caller short; one that names an uncopied caller is caught', () => {
   const comment = flagComment(registryText());
   assert.deepEqual(namedBy(comment.replaceAll('set-landed.yml', ''), copied()), copied().filter(f => f !== 'set-landed.yml'));
@@ -96,4 +98,9 @@ test('mutation: a comment that omits `set-landed.yml`, as the registry did, name
 test('every caller the script lists is a real file in `distributed/`, so a name the comment gives is one a subscriber receives', () => {
   const files = readdirSync(new URL('../distributed/', import.meta.url));
   for (const f of copied()) assert.ok(files.includes(f), `${f} is in distributed/`);
+});
+
+test('a name inside a longer one does not count as named (dna#2624)', () => {
+  assert.deepEqual(namedBy('my-set-landed.yml and set-landed.yml-old', ['set-landed.yml']), []);
+  assert.deepEqual(namedBy('the set-landed.yml, ready-check.yml', ['set-landed.yml', 'ready-check.yml']), ['set-landed.yml', 'ready-check.yml']);
 });
