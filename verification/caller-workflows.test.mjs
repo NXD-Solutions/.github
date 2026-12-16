@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { callersFor } from '../scripts/caller-workflows.mjs';
+import { callersFor, EVERY_SUBSCRIBER, MARKED_ONLY } from '../scripts/caller-workflows.mjs';
 
 // Every decision below is made for a run that observed the token able to push a workflow file (dna#2390); the other observations are token-workflow-scope.test.mjs's.
 const callers = (args) => callersFor({ workflowScope: 'present', ...args });
@@ -64,4 +64,43 @@ test('the registry documents the key in its header comment, beside the other key
   const header = text.split('distribute-caller-workflows:')[0];
   assert.match(header, /#\s+landing-gate: true/);
   assert.ok(!/^\s{2}NXD-Solutions\/[^\n]*:\n(\s{4}[^\n]*\n)*\s{4}landing-gate:/m.test(text.replace(/^#.*$/gm, '')), 'no repository is marked by this build');
+});
+
+// Verifies NXD-Solutions/dna#2624: the comment above `distribute-caller-workflows` names every caller the script copies and none it does not. A caller in `distributed/` the script does not copy
+// (`feature-closes-delivered.yml` today) is the case the second half guards; the day the script copies every caller, that half has nothing to check and holds.
+const flagComment = text => {
+  const lines = text.split('\n');
+  const at = lines.findIndex(l => l.startsWith('distribute-caller-workflows:'));
+  const from = lines.slice(0, at).reduce((last, l, i) => (l.startsWith('#') ? last : i + 1), 0);
+  return lines.slice(from, at).join('\n');
+};
+const registryText = () => readFileSync(new URL('../.github/claude-rules-overrides.yml', import.meta.url), 'utf8');
+const copied = () => [...EVERY_SUBSCRIBER, ...MARKED_ONLY.map(c => c.file)];
+// A file counts as named only as a whole word: `x.yml` inside `my-x.yml` does not name it.
+const escaped = f => f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const namedBy = (comment, files) => files.filter(f => new RegExp(`(?<![\\w.-])${escaped(f)}(?![\\w-])`).test(comment));
+
+test('the comment above the flag names every caller the script copies, and no caller in `distributed/` that it does not (dna#2624)', () => {
+  const comment = flagComment(registryText());
+  assert.ok(comment.includes('Copies the callers'), 'the comment was found');
+  assert.deepEqual(namedBy(comment, copied()), copied(), 'every copied caller is named');
+  const notCopied = readdirSync(new URL('../distributed/', import.meta.url)).filter(f => f.endsWith('.yml') && !copied().includes(f));
+  assert.deepEqual(namedBy(comment, notCopied), [], 'no caller the script does not copy is named');
+});
+
+// The mutations of the script's own lists (a caller added to `EVERY_SUBSCRIBER`, a name removed from the comment) are run by hand against the first test; this one checks the helper that test relies on.
+test('mutation: a comment that omits `set-landed.yml`, as the registry did, names one caller short; one that names an uncopied caller is caught', () => {
+  const comment = flagComment(registryText());
+  assert.deepEqual(namedBy(comment.replaceAll('set-landed.yml', ''), copied()), copied().filter(f => f !== 'set-landed.yml'));
+  assert.deepEqual(namedBy(`${comment} feature-closes-delivered.yml`, ['feature-closes-delivered.yml']), ['feature-closes-delivered.yml']);
+});
+
+test('every caller the script lists is a real file in `distributed/`, so a name the comment gives is one a subscriber receives', () => {
+  const files = readdirSync(new URL('../distributed/', import.meta.url));
+  for (const f of copied()) assert.ok(files.includes(f), `${f} is in distributed/`);
+});
+
+test('a name inside a longer one does not count as named (dna#2624)', () => {
+  assert.deepEqual(namedBy('my-set-landed.yml and set-landed.yml-old', ['set-landed.yml']), []);
+  assert.deepEqual(namedBy('the set-landed.yml, ready-check.yml', ['set-landed.yml', 'ready-check.yml']), ['set-landed.yml', 'ready-check.yml']);
 });
