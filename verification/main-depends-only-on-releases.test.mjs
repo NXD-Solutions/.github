@@ -74,3 +74,33 @@ test('the command line exits 1 naming the dependency and 0 when every dependency
   writeFileSync(path.join(dir, 'app', 'package.json'), manifest({ '@nxd-solutions/platform': 'file:../x.tgz' }));
   assert.throws(() => execFileSync('node', [script, dir], { encoding: 'utf8', stdio: 'pipe' }), (e) => e.status === 1 && /@nxd-solutions\/platform/.test(e.stderr));
 });
+
+// The promise (NXD-Solutions/.github#508): a built package is recognised by its content, never by how it is referenced.
+const ALPHA = { lastRelease: '55.0.0', commit: '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567', branch: 'landed/alpha' };
+const builtPkg = JSON.stringify({ name: '@nxd-solutions/foo', version: '55.0.1-alpha.g0a1b2c3', nxdAlpha: ALPHA });
+const ownPkg = JSON.stringify({ name: '@nxd-solutions/foo', version: '1.0.0' });
+
+test('#508 Guarantee: a `file:` folder whose package.json carries nxdAlpha is refused, naming that file; the same folder without it passes', () => {
+  const app = manifest({ '@nxd-solutions/foo': 'file:./packages/foo' });
+  const out = refusals({ 'package.json': app, 'packages/foo/package.json': builtPkg });
+  assert.equal(out.length, 1);
+  assert.match(out[0], /packages\/foo\/package\.json/);
+  assert.match(out[0], /nxdAlpha/);
+  assert.deepEqual(refusals({ 'package.json': app, 'packages/foo/package.json': ownPkg }), []);
+});
+
+test('#508 Guarantee: a `workspace:` member carrying nxdAlpha is refused; the same member without it passes', () => {
+  const app = manifest({ '@nxd-solutions/foo': 'workspace:*' });
+  assert.equal(refusals({ 'package.json': app, 'packages/foo/package.json': builtPkg }).length, 1);
+  assert.deepEqual(refusals({ 'package.json': app, 'packages/foo/package.json': ownPkg }), []);
+});
+
+test('#508 Guarantee: a lock entry with link: true for a folder carrying nxdAlpha is refused; without it, it passes', () => {
+  const lk = lock({ 'node_modules/@nxd-solutions/foo': { resolved: 'packages/foo', link: true } });
+  assert.equal(refusals({ 'package-lock.json': lk, 'packages/foo/package.json': builtPkg }).length, 1);
+  assert.deepEqual(refusals({ 'package-lock.json': lk, 'packages/foo/package.json': ownPkg }), []);
+});
+
+test('#508 Mutation: a check that reads only the location or only `file:` specifiers would pass these; a folder nothing references is refused too', () => {
+  assert.equal(refusals({ 'packages/foo/package.json': builtPkg }).length, 1);
+});
