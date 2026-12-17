@@ -32,7 +32,7 @@ export const isRootMarkdown = (path) => !path.includes('/') && /\.md$/i.test(pat
 // settings backfill, the pull request template, and the caller workflows other than the ones that run a test. A sync that changes only these must not rerun every cluster. A file the repository
 // lists in LANDING_DISTRIBUTED_TESTED (one path per line) is read by its tests and is an input to every cluster again.
 const DISTRIBUTED_PREFIXES = ['.claude/rules/', '.claude/commands/', '.claude/scripts/', '.claude/dna/', '.claude/nxd-practices/'];
-const DISTRIBUTED_FILES = ['.claude/settings.json', '.github/PULL_REQUEST_TEMPLATE.md', '.github/workflows/pr-names-issue.yml', '.github/workflows/set-landed.yml', '.github/workflows/review-verdict.yml', '.github/workflows/ready-check.yml'];
+const DISTRIBUTED_FILES = ['.claude/settings.json', '.github/PULL_REQUEST_TEMPLATE.md', '.github/workflows/pr-names-issue.yml', '.github/workflows/set-landed.yml', '.github/workflows/review-verdict.yml', '.github/workflows/ready-check.yml', '.github/workflows/main-depends-only-on-releases.yml'];
 export const isDistributed = (path, tested = []) => !tested.includes(path) && (DISTRIBUTED_FILES.includes(path) || DISTRIBUTED_PREFIXES.some((p) => path.startsWith(p)));
 export const testedOf = (text) => String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
 
