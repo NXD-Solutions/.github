@@ -37,6 +37,16 @@ test('Guarantee 1: the repository\'s own source (a workspace link) is not refuse
   assert.deepEqual(refusals({ 'package.json': manifest({ '@nxd-solutions/own': 'workspace:*' }) }), []);
 });
 
+test('Guarantee 1: a file, link or workspace specifier passes when it stays inside the repository and is refused when it leaves it, is absolute, or names an archive', () => {
+  const dep = (spec) => refusals({ 'package.json': manifest({ '@nxd-solutions/foo': spec }) }).length;
+  assert.equal(dep('file:./packages/foo'), 0);
+  assert.equal(dep('link:./packages/foo'), 0);
+  assert.equal(dep('workspace:*'), 0);
+  assert.equal(dep('file:../other-repo/foo'), 1);
+  assert.equal(dep('file:/abs/foo'), 1);
+  assert.equal(dep('file:./tarballs/foo-1.0.0-alpha.g0a1b2c3.tgz'), 1);
+});
+
 test('Guarantee 2: a prerelease from the registry is refused, in a manifest and in a lock file; the release passes', () => {
   assert.equal(refusals({ 'package.json': manifest({ '@nxd-solutions/platform': '55.0.0-alpha.1' }) }).length, 1);
   assert.equal(refusals({ 'package-lock.json': lock({ 'node_modules/@nxd-solutions/platform': { version: '55.0.0-alpha.1', resolved: REG } }) }).length, 1);

@@ -18,12 +18,23 @@ const isScoped = (name) => typeof name === 'string' && name.startsWith(SCOPE);
 // A manifest's specifier names a source other than the registry when it is not a version or a range of versions.
 export const specifierSource = (spec) => (/^(?:[\^~<>=v\d* |.-]|x\b)/i.test(spec) && !/^(?:https?|git|file|link|github|workspace):/i.test(spec) ? 'registry' : 'other');
 
+// The repository's own source: `workspace:`, or a `file:` / `link:` folder that stays inside the repository root (no `..` out of it, never an absolute path). A tarball is a
+// built package even inside the root, so a `file:` naming an archive is no own source. A nested manifest's `..` cannot be judged from its text alone, so any `..` refuses.
+export function isOwnSource(spec) {
+  if (/^workspace:/i.test(spec)) return true;
+  const m = /^(?:file|link):(.*)$/i.exec(spec);
+  if (!m) return false;
+  const target = m[1].replace(/\\/g, '/');
+  if (/^(?:\/|[A-Za-z]:|~)/.test(target) || target.split('/').includes('..')) return false;
+  return !/\.(?:tgz|tar|tar\.gz)$/i.test(target);
+}
+
 export function manifestRefusals(file, manifest) {
   const out = [];
   for (const key of DEPENDENCY_KEYS) {
     for (const [name, spec] of Object.entries(manifest?.[key] ?? {})) {
       if (!isScoped(name)) continue;
-      if (/^workspace:/i.test(spec)) continue; // the repository's own source
+      if (isOwnSource(spec)) continue; // the repository's own source
       if (specifierSource(spec) !== 'registry') out.push(`${file}: ${key}.${name} is \`${spec}\`, a source other than the package registry`);
       else if (PRERELEASE.test(spec)) out.push(`${file}: ${key}.${name} is \`${spec}\`, a prerelease, which is no released version`);
     }
