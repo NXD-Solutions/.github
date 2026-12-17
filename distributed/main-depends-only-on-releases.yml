@@ -1,0 +1,15 @@
+name: Main Depends Only On Releases
+
+# Distributed byte for byte to every subscribed repo by NXD-Solutions/.github's Distribute Claude Config
+# workflow, from `distributed/` there. It is not a workflow of that repo. Never edit it in a subscriber: the next
+# sync overwrites it. The check is in
+# `main-depends-only-on-releases-check.yml` in NXD-Solutions/.github.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+jobs:
+  releases-only:
+    permissions:
+      contents: read
+    uses: NXD-Solutions/.github/.github/workflows/main-depends-only-on-releases-check.yml@main
