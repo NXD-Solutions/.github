@@ -47,6 +47,14 @@ test('Guarantee 1: a file, link or workspace specifier passes when it stays insi
   assert.equal(dep('file:./tarballs/foo-1.0.0-alpha.g0a1b2c3.tgz'), 1);
 });
 
+test('Guarantee 1: a nested manifest\'s file specifier is resolved against its own folder: a sibling inside the repository passes, one climbing above the root is refused', () => {
+  const dep = (file, spec) => refusals({ [file]: manifest({ '@nxd-solutions/foo': spec }) }).length;
+  assert.equal(dep('packages/a/package.json', 'file:../b'), 0);
+  assert.equal(dep('packages/a/package.json', 'file:../../../outside'), 1);
+  assert.equal(dep('packages/a/package.json', 'file:../../..'), 1);
+  assert.equal(dep('package.json', 'file:../b'), 1);
+});
+
 test('Guarantee 2: a prerelease from the registry is refused, in a manifest and in a lock file; the release passes', () => {
   assert.equal(refusals({ 'package.json': manifest({ '@nxd-solutions/platform': '55.0.0-alpha.1' }) }).length, 1);
   assert.equal(refusals({ 'package-lock.json': lock({ 'node_modules/@nxd-solutions/platform': { version: '55.0.0-alpha.1', resolved: REG } }) }).length, 1);
