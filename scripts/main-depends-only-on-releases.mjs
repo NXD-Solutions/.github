@@ -1,7 +1,7 @@
 // Refuses a pull request into `main` whose manifest or lock file names an `@nxd-solutions` dependency that is no released version from the package registry
 // (NXD-Solutions/.github#505; the rule: `framework-standards.md`, *Distribution*, in NXD-Solutions/dna). Recognised by source, never by the version string alone,
 // which a person can edit: a built tarball, a file, a git reference or a URL is refused whatever version it carries; a registry version with a prerelease
-// identifier is refused too, since a released version is one tagged from `main`. A dependency on the repository's own source (a workspace link) is not refused.
+// identifier is refused too, since a released version is one tagged from `main`. A dependency on the repository's own source (a workspace link) is not refused, unless the folder it names is a built package: a package.json carrying the `nxdAlpha` field is refused wherever it sits (#508).
 // A dependency of any other scope is not this check's. The decision is a pure function of the files read; the file reading and the exit code sit at the bottom.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -59,13 +59,21 @@ export function lockRefusals(file, lock) {
   return out;
 }
 
+// A built package is recognised by its content: `build-alpha.mjs` stamps an `nxdAlpha` field into the package.json it builds. A committed package.json carrying it is refused
+// wherever it sits and however it is referenced (a `file:` or `link:` folder, a `workspace:` member, a lock entry with `link: true`, or by nothing) (NXD-Solutions/.github#508).
+export function builtPackageRefusals(file, manifest) {
+  return manifest && typeof manifest === 'object' && Object.hasOwn(manifest, 'nxdAlpha')
+    ? [`${file}: carries an \`nxdAlpha\` field, so it is a built package, which is no released version`] : [];
+}
+
 // files: { '<path>': '<text>' } of every package.json and package-lock.json at the head. An unreadable file is a refusal, never a pass.
 export function refusals(files) {
   const out = [];
   for (const [file, text] of Object.entries(files)) {
     let json;
     try { json = JSON.parse(text); } catch { out.push(`${file}: is not valid JSON, so its dependencies cannot be read`); continue; }
-    out.push(...(path.basename(file) === 'package-lock.json' ? lockRefusals(file, json) : manifestRefusals(file, json)));
+    if (path.basename(file) === 'package-lock.json') { out.push(...lockRefusals(file, json)); continue; }
+    out.push(...builtPackageRefusals(file, json), ...manifestRefusals(file, json));
   }
   return out;
 }
