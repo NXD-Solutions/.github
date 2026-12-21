@@ -32,7 +32,7 @@ export async function localRun({ repo, number, force = '', env = process.env, gh
     git(['-C', dir, 'fetch', '--quiet', 'origin', head]);
     git(['-C', dir, 'checkout', '--quiet', '--detach', head]);
     chdir(dir);
-    // npm runs as a child of this process, so it inherits this process's environment, not the one handed to the run.
+    // The run hands each cluster's test the environment it receives (`testNpm`), which is built after this line, so it carries the registry config and the pull request's context alike.
     process.env.NPM_CONFIG_USERCONFIG = npmrc;
     await runMain({
       ...env, REPO: repo, PR_NUMBER: String(number), HEAD_SHA: head, FORCE_CLUSTERS: force,
