@@ -7,70 +7,42 @@ A `.github` repository is a GitHub convention: files placed here are inherited b
 repository in the organisation that does not define its own equivalent, and reusable
 workflows stored here can be called from any repository in the organisation.
 
+Who builds this repository, and where a defect is reported: `CLAUDE.md`.
+
 ---
 
 ## Structure
 
 ```
 .github/
-  decisions-subscribers.yml          # Central registry of repos that receive decision sync PRs
+  claude-rules-overrides.yml       # The registry: which repos receive the DNA, and which domains each builds or consumes
+  PULL_REQUEST_TEMPLATE.md         # The pull request template every subscriber receives
   workflows/
-    sync-decisions.yml     # Standalone workflow — syncs the NXD Decision Log to all subscribers
-scripts/
-  sync-decisions.ts        # Script invoked by the workflow above
-package.json               # Node dependencies for the scripts
+    distribute-claude-config.yml   # Sends the DNA to the subscribers
+    answered-decisions.yml         # Reports answered Decision Requests to each hub
+    *-check.yml                    # The checks a repo's pull requests run, called from that repo
+    test.yml                       # Runs this repository's own tests
+distributed/                       # The callers of those checks, copied into subscribers
+scripts/                           # What the workflows run
+verification/                      # The tests: `npm test`
 ```
 
 ---
 
-## How decision syncing works
+## How the distribution works
 
-The [NXD Decision Log](https://nordicexperiencedesign.atlassian.net/wiki/spaces/NSME/pages/17104898/Decision+Log)
-in Confluence is the source of truth for binding platform decisions.
+`distribute-claude-config.yml` is started by hand, or by `/dna:sync` in a subscriber. For each
+subscriber it checks out the repo, copies the rules, commands, scripts and appendix from
+`NXD-Solutions/dna`, and opens a pull request there when anything changed.
 
-Each decision page contains an **AI Summary** section with bullet-point constraints for a
-given audience (e.g. `Developer`). The sync script extracts these and writes them to
-`.claude/rules/decisions-developer.md` in each subscriber repo, so AI coding assistants
-pick up the latest constraints automatically.
+It reads GitHub only. A service it could do without, such as Confluence, must never be able to
+stop it.
 
----
+**Subscribing.** Every repository in the organisation receives the DNA unless the registry
+excludes it. The registry's own header explains its keys.
 
-## Registering a subscriber
-
-Subscribers are defined in `.github/decisions-subscribers.yml`, organised by role. Each role key
-matches an `## AI Summary — <role>` heading in Confluence.
-
-```yaml
-subscriptions:
-  Developer:
-    - NXD-Solutions/prototype
-    - NXD-Solutions/landing-page
-```
-
-To add a repo, append it under the appropriate role. The next workflow run will open a PR
-in that repository with an updated `.claude/rules/decisions-<role>.md`.
-
----
-
-## Workflows
-
-### `sync-decisions.yml`
-
-The centralised dispatch workflow. Runs weekly (Monday 06:00 UTC) and on manual trigger.
-
-For each subscriber in `.github/decisions-subscribers.yml` it:
-
-1. Checks out the subscriber repository
-2. Runs `scripts/sync-decisions.ts` to fetch the latest decision constraints from Confluence
-3. Opens a pull request in the subscriber repository if `.claude/rules/decisions-<role>.md` changed
-
-**Secrets required in `NXD-Solutions/.github`**
-
-| Name                   | Description                                                                   |
-|------------------------|-------------------------------------------------------------------------------|
-| `CONFLUENCE_EMAIL`     | Atlassian account email used to authenticate with the Confluence API          |
-| `CONFLUENCE_API_TOKEN` | Atlassian API token                                                           |
-| `REPOS_PAT`            | GitHub PAT with `contents: write` and `pull-requests: write` on all subscriber repos |
+**The secret it needs:** `REPOS_PAT`, a GitHub token that can write contents and pull requests
+in every subscriber.
 
 ---
 

@@ -1,8 +1,7 @@
-# Opt-out, role, and domain overrides for Claude rules distribution.
+# Opt-out and domain overrides for Claude rules distribution.
 #
 # By default, ALL repos in the NXD-Solutions org receive:
-#   - All static Claude rules from static-claude-rules/
-#   - decision-log-extract.md generated from the Developer role AI summaries
+#   - the DNA's rules, commands, scripts and appendix, from NXD-Solutions/dna
 #
 # Use this file to override or exclude specific repos, or to subscribe a repo
 # to a domain's practitioner content — nxd-practices/practitioner/<slug>/ in
@@ -17,8 +16,6 @@
 # universal-domains below reach every repo whatever it declares.
 #
 # overrides:
-#   NXD-Solutions/some-design-repo:
-#     role: Designer          # use a different role for decision-log-extract.md
 #   NXD-Solutions/config-repo:
 #     exclude: true           # skip this repo entirely
 #   NXD-Solutions/data-dictionary:
