@@ -42,7 +42,8 @@ stop it.
 excludes it. The registry's own header explains its keys.
 
 **The secret it needs:** `REPOS_PAT`, a GitHub token that can write contents and pull requests
-in every subscriber.
+in every subscriber. Copying the callers of the checks also needs its `workflow` scope; without it
+the DNA still arrives and the callers stay behind.
 
 ---
 

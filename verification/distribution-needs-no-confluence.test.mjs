@@ -9,8 +9,9 @@ const workflow = readFileSync(new URL('.github/workflows/distribute-claude-confi
 // `*.confluence.md` is a file name the distribution leaves out, not a request.
 const asks = (text) => /atlassian\.net|CONFLUENCE_|\/wiki\/(rest|api)\b/i.test(text);
 const secretsOf = (text) => [...new Set([...text.matchAll(/secrets\.(\w+)/g)].map((m) => m[1]))];
-// Every script of this repository a step runs, by its path in the workflow.
-const scriptsOf = (text) => [...new Set([...text.matchAll(/(?<![\w-]\/)\bscripts\/([\w.-]+\.(?:mjs|cjs|js|ts|sh|py))/g)].map((m) => m[1]))].filter((f) => existsSync(new URL(`scripts/${f}`, root)));
+// Every path of a script of this repository a step names, from the checkout or from $GITHUB_WORKSPACE; a script of another checkout, such as dna-repo/, is not one.
+const scriptPaths = (text) => [...new Set([...text.matchAll(/(?:(?<![\w-]\/)|(?<=\$GITHUB_WORKSPACE\/))\bscripts\/([\w.-]+\.(?:mjs|cjs|js|ts|sh|py))/g)].map((m) => m[1]))];
+const scriptsOf = (text) => scriptPaths(text).filter((f) => existsSync(new URL(`scripts/${f}`, root)));
 
 test('Guarantee 1: the distribution must reach a subscriber without any request to Confluence: the workflow names no Confluence address or credential, and no script it runs does', () => {
   assert.equal(asks(workflow), false);
@@ -27,4 +28,8 @@ test('Guarantee 1, its mutation: a step that reads Confluence, added back, is ca
   const step = "\n      - name: Run sync script\n        env:\n          CONFLUENCE_API_TOKEN: ${{ secrets.CONFLUENCE_API_TOKEN }}\n        run: node scripts/sync.mjs\n";
   assert.equal(asks(workflow + step), true);
   assert.notDeepEqual(secretsOf(workflow + step), ['REPOS_PAT']);
+});
+
+test('A script is found however a step names it, and one of another checkout is not taken for ours', () => {
+  assert.deepEqual(scriptPaths('node scripts/a.mjs\nnode "$GITHUB_WORKSPACE/scripts/b.mjs"\npython3 $GITHUB_WORKSPACE/dna-repo/dna/scripts/c.py\n'), ['a.mjs', 'b.mjs']);
 });
