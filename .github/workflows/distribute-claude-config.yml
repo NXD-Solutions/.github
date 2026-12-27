@@ -60,7 +60,7 @@ jobs:
               echo "**Process**:"
               echo "- *Preflight* — GitHub validates the workflow and prepares runners"
               echo "- *Load subscribers* — discovers all org repos, applies overrides, builds the sync matrix"
-              echo "- *Sync* — runs in parallel per repo: updates decision-log extract, copies DNA rules/commands to \`.claude/rules/dna/\` and \`.claude/commands/dna/\`, copies on-demand appendix to \`.claude/dna/appendix/\`, removes old distribution paths, opens a PR if anything changed"
+              echo "- *Sync* — runs in parallel per repo: copies DNA rules/commands to \`.claude/rules/dna/\` and \`.claude/commands/dna/\`, copies on-demand appendix to \`.claude/dna/appendix/\`, removes old distribution paths, opens a PR if anything changed"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "" >> "$GITHUB_STEP_SUMMARY"
@@ -97,9 +97,8 @@ jobs:
 
           if target:
             override = overrides.get(target, {})
-            role = override.get('role', 'Developer')
             domains = list(dict.fromkeys((override.get('domains') or []) + (override.get('builds') or [])))
-            include = [{'repo': target, 'role': role, 'domains': domains, 'gating': gating(override), 'universal': universal}]
+            include = [{'repo': target, 'domains': domains, 'gating': gating(override), 'universal': universal}]
             print(json.dumps({'matrix': {'include': include}, 'total': 1, 'excluded': 0, 'targeted': True}))
           else:
             result = subprocess.run(
@@ -116,9 +115,8 @@ jobs:
               if override.get('exclude'):
                 excluded += 1
                 continue
-              role = override.get('role', 'Developer')
               domains = list(dict.fromkeys((override.get('domains') or []) + (override.get('builds') or [])))
-              include.append({'repo': repo, 'role': role, 'domains': domains, 'gating': gating(override), 'universal': universal})
+              include.append({'repo': repo, 'domains': domains, 'gating': gating(override), 'universal': universal})
 
             print(json.dumps({'matrix': {'include': include}, 'total': len(repos), 'excluded': excluded, 'targeted': False}))
           ")
@@ -160,9 +158,6 @@ jobs:
           # NXD-Solutions/dna: nxd-practices/appendix/technology-admission/node/node-24.md
           node-version: '24'
 
-      - name: Install dependencies
-        run: npm ci
-
       # An empty subscriber has no `refs/heads/main` for the checkout below to
       # find, and git reports that as `fatal: couldn't find remote ref
       # refs/heads/main` + exit 128 — the symptom, not the cause. Onboarding a
@@ -185,13 +180,6 @@ jobs:
           repository: ${{ matrix.repo }}
           token: ${{ secrets.REPOS_PAT }}
           path: subscriber
-
-      - name: Run sync script
-        working-directory: subscriber
-        env:
-          CONFLUENCE_EMAIL: ${{ secrets.CONFLUENCE_EMAIL }}
-          CONFLUENCE_API_TOKEN: ${{ secrets.CONFLUENCE_API_TOKEN }}
-        run: $GITHUB_WORKSPACE/node_modules/.bin/tsx $GITHUB_WORKSPACE/scripts/sync-decisions.ts --role ${{ matrix.role }}
 
       - name: Remove old DNA distribution paths from subscriber
         run: |
