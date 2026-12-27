@@ -452,10 +452,9 @@ jobs:
         run: |
           # Each check is a reusable workflow here; a repo needs a caller to run it, and org-wide
           # rulesets are not available on this plan. So the callers travel with the sync PR (.github#394, #422).
-          # Which callers this repo gets is decided by scripts/caller-workflows.mjs from the registry: none until
-          # `distribute-caller-workflows` is true (pushing a workflow file needs the `workflow` scope on REPOS_PAT,
-          # which only the principal can confirm; a push refused for the scope would fail every repo's sync), and the
-          # landing-gate caller only for a repo marked `landing-gate: true`.
+          # Which callers this repo gets is decided by scripts/caller-workflows.mjs: none unless
+          # this run observed that REPOS_PAT can push a workflow file (a refused push would fail every repo's sync), and
+          # the landing callers only for a repo the registry marks `landing-gate: true`.
           python3 -c "import yaml, json; print(json.dumps(yaml.safe_load(open('.github/claude-rules-overrides.yml')) or {}))" > "$RUNNER_TEMP/caller-registry.json"
           callers=$(node scripts/caller-workflows.mjs --registry "$RUNNER_TEMP/caller-registry.json" --repo "$REPO" --workflow-scope "$WORKFLOW_SCOPE")
           # The output holds one path per line, empty when nothing is copied: the two steps below name the files only when they were
@@ -463,7 +462,7 @@ jobs:
           # GAP: Unplaced: https://github.com/NXD-Solutions/.github/issues/433
           { echo "path<<CALLER_PATHS_EOF"; for f in $callers; do echo ".github/workflows/$f"; done; echo "CALLER_PATHS_EOF"; } >> "$GITHUB_OUTPUT"
           if [ -z "$callers" ]; then
-            echo "::notice title=Caller not distributed::no caller is copied to $REPO (distribute-caller-workflows is not true in the registry, or the token's workflow scope was not observed present: it is $WORKFLOW_SCOPE)."
+            echo "::notice title=Caller not distributed::no caller is copied to $REPO (the token's workflow scope was not observed present: it is $WORKFLOW_SCOPE)."
           else
             mkdir -p subscriber/.github/workflows/
             for f in $callers; do cp "$GITHUB_WORKSPACE/distributed/$f" "subscriber/.github/workflows/$f"; done

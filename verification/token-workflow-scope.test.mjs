@@ -9,7 +9,7 @@ import { callersFor } from '../scripts/caller-workflows.mjs';
 
 const response = (scopes) => `HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n${scopes === null ? '' : `X-Oauth-Scopes: ${scopes}\r\n`}X-Ratelimit-Limit: 5000\r\n\r\n{"login":"x"}`;
 const MARKED = 'NXD-Solutions/with-a-landing-branch';
-const registry = { 'distribute-caller-workflows': true, overrides: { [MARKED]: { 'landing-gate': true } } };
+const registry = { overrides: { [MARKED]: { 'landing-gate': true } } };
 
 test('Guarantee 3: the scope reads present, missing or cannot be read from the scopes the token reports', () => {
   assert.equal(workflowScope(response('repo, workflow, read:org')), PRESENT);
@@ -29,15 +29,14 @@ test('Guarantee 3: the answer is one line, and a missing or unreadable scope say
   assert.doesNotMatch(summaryLine(out), /ghp_|github_pat_|Bearer|token/i);
 });
 
-test('Guarantee 1, Case: with the flag on, a token lacking the right or whose rights cannot be read gets no workflow file to any subscriber', () => {
+test('Guarantee 1, Case: a token lacking the right or whose rights cannot be read gets no workflow file to any subscriber', () => {
   for (const workflowScopeValue of [MISSING, CANNOT_BE_READ, undefined, '', 'Present']) {
     for (const repo of [MARKED, 'NXD-Solutions/other']) assert.deepEqual(callersFor({ registry, repo, workflowScope: workflowScopeValue }), [], `${workflowScopeValue} ${repo}`);
   }
 });
 
-test('Guarantee 1, Mutation: only an observed `present` lets the callers flow, and the flag still decides after it', () => {
+test('Guarantee 1, Mutation: only an observed `present` lets the callers flow', () => {
   assert.deepEqual(callersFor({ registry, repo: MARKED, workflowScope: PRESENT }), ['pr-names-issue.yml', 'set-landed.yml', 'review-verdict.yml', 'ready-check.yml', 'main-depends-only-on-releases.yml', 'landing-gate.yml', 'landing-admission.yml', 'landing-test.yml']);
-  assert.deepEqual(callersFor({ registry: { ...registry, 'distribute-caller-workflows': false }, repo: MARKED, workflowScope: PRESENT }), []);
 });
 
 test('Guarantee 2: a read that fails never throws and never fails the run: it reads as cannot be read', () => {
