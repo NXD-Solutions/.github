@@ -30,6 +30,8 @@ jobs:
     if: ${{ github.event.pull_request.merged == true && (github.event.pull_request.base.ref != 'main' || startsWith(github.event.pull_request.head.ref, 'candidate/')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      HAS_PROJECT_KEY: ${{ secrets.PROJECTS_PAT != '' || secrets.ADD_TO_PROJECT_PAT != '' }}
     steps:
       - name: Checkout .github (for the script)
         uses: actions/checkout@v5
@@ -40,6 +42,16 @@ jobs:
           sparse-checkout: |
             scripts/set-landed.mjs
           sparse-checkout-cone-mode: false
+
+      # A Feature's Status on a project done by promises is read by the project scripts the DNA distributes (NXD-Solutions/dna#2897), from the repository's own default branch, never from the pull request: they run with the key.
+      - name: Checkout the repository's project scripts
+        if: ${{ env.HAS_PROJECT_KEY == 'true' }}
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: project-scripts
+          persist-credentials: false
+          sparse-checkout: .claude
 
       - uses: actions/setup-node@v5
         with:
@@ -56,4 +68,5 @@ jobs:
           # The body goes through the environment, never into the command line: it is text anyone with write access to the pull request can set.
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_REPO: ${{ github.repository }}
+          PROJECT_SCRIPTS_ROOT: project-scripts
         run: node .github-set-landed/scripts/set-landed.mjs

@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { run } from '../scripts/set-landed.mjs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { followArgs, realFollow, run } from '../scripts/set-landed.mjs';
 import { REPO, REQUIREMENT, FEATURE, TASK, fakeBoard, board } from './fake-board.mjs';
 
 // The promise (NXD-Solutions/.github#517, under NXD-Solutions/dna#2882): a merge handles each project's cards by the one reading of done that project's switch names, the literal `**Done by:** promises` line of its README.
@@ -9,9 +11,9 @@ import { REPO, REQUIREMENT, FEATURE, TASK, fakeBoard, board } from './fake-board
 const ON = 'What the project is for.\n\n**Done by:** promises\n';
 const SECOND = `${REPO}#102`;
 const env = (over = {}) => ({ PR_MERGED: 'true', PR_BASE: 'feature/flow', PR_HEAD_REF: 'task/x', PR_NUMBER: '7', PR_REPO: REPO, PR_BODY: 'Closes #101', GH_TOKEN: 'p', CLOSE_TOKEN: 'c', ...over });
-const go = (f, over = {}, pulls = () => []) => {
-  const o = { lines: [], errs: [], warns: [], notes: [], sum: [] };
-  o.code = run({ env: env(over), gql: f.gql, close: f.close, pulls, comment: (ref, body) => o.notes.push({ ref, body }), log: (l) => o.lines.push(l), err: (l) => o.errs.push(l), warn: (l) => o.warns.push(l), summary: (l) => o.sum.push(l) });
+const go = (f, over = {}, pulls = () => [], follow = () => true) => {
+  const o = { lines: [], errs: [], warns: [], notes: [], sum: [], followed: [] };
+  o.code = run({ env: env(over), gql: f.gql, close: f.close, pulls, follow: (ref) => { o.followed.push(ref); return follow(ref); }, comment: (ref, body) => o.notes.push({ ref, body }), log: (l) => o.lines.push(l), err: (l) => o.errs.push(l), warn: (l) => o.warns.push(l), summary: (l) => o.sum.push(l) });
   return o;
 };
 const openPull = (number, body = 'Closes #101') => ({ number, state: 'open', body });
@@ -24,6 +26,7 @@ test('off: a merge changes cards and closes issues as today, whatever else the R
     assert.equal(o.code, 0, o.errs.join('\n'));
     assert.deepEqual(f.writes, [{ ref: TASK, to: 'Done' }, { ref: FEATURE, to: 'Landed' }], String(readme));
     assert.deepEqual(f.closed, [TASK], 'a second open pull request does not hold it back today');
+    assert.deepEqual(o.followed, [], 'and no project script is asked');
   }
 });
 
@@ -33,27 +36,30 @@ test('off: a closed project\'s line decides nothing', () => {
   assert.equal(f.state[FEATURE].status, 'Landed');
 });
 
-test('on: the last issue beneath a Feature closes, and no card of the Feature is set to Landed', () => {
+test('on: the last issue beneath a Feature closes, the Feature\'s Status is read by the project scripts, and it is neither set here nor closed', () => {
   const f = fakeBoard(board(), { 12: { readme: ON.replace(/\n/g, '\r\n') } });
   const o = go(f);
   assert.equal(o.code, 0, o.errs.join('\n'));
   assert.deepEqual(f.closed, [TASK]);
   assert.deepEqual(f.writes, [{ ref: TASK, to: 'Done' }]);
+  assert.deepEqual(o.followed, [TASK]);
+  assert.equal(f.state[FEATURE].state, 'OPEN');
 });
 
-test('on: a pull request naming the Feature itself sets it no Status, and neither does a candidate\'s merge into main', () => {
+test('on: a pull request naming the Feature itself has it read from its issues, and so does a candidate\'s merge into main', () => {
   const named = fakeBoard(board(), { 12: { readme: ON } });
-  assert.equal(go(named, { PR_BODY: 'Closes #100' }).code, 0);
+  assert.deepEqual(go(named, { PR_BODY: 'Closes #100' }).followed, [FEATURE]);
   assert.deepEqual(named.writes, []);
   const mixed = fakeBoard(board({ [FEATURE]: { type: 'Feature', state: 'OPEN', parent: REQUIREMENT, status: 'Landed' }, [TASK]: { type: 'Task', state: 'CLOSED', parent: FEATURE, status: 'Done' }, [SECOND]: { type: 'Task', state: 'OPEN', parent: FEATURE, status: 'Backlog' } }), { 12: { readme: ON } });
   const o = go(mixed, { PR_BASE: 'main', PR_HEAD_REF: 'candidate/x' });
   assert.equal(o.code, 0, o.errs.join('\n'));
   assert.deepEqual(mixed.writes, []);
+  assert.deepEqual(o.followed, [FEATURE]);
   assert.deepEqual(o.notes, []);
 });
 
-test('on: a Feature with only a Spike beneath it, or only Tasks on another project, still holds its card', () => {
-  for (const child of [{ type: 'Spike', state: 'CLOSED', parent: FEATURE, status: 'Done' }, { type: 'Task', state: 'CLOSED', parent: FEATURE, status: 'Done', on: [] }]) {
+test('on: a Feature with only a Spike, a gap or a rejected Task beneath it follows its own merge, as today', () => {
+  for (const child of [{ type: 'Spike', state: 'CLOSED', parent: FEATURE, status: 'Done' }, { type: 'Task', state: 'OPEN', parent: FEATURE, labels: ['gap'] }, { type: 'Task', state: 'CLOSED', stateReason: 'NOT_PLANNED', parent: FEATURE }]) {
     const f = fakeBoard({ ...board(), [TASK]: child }, { 12: { readme: ON } });
     assert.equal(go(f, { PR_BODY: 'Closes #100' }).code, 0);
     assert.deepEqual(f.writes, [{ ref: FEATURE, to: 'Landed' }], child.type);
@@ -162,7 +168,7 @@ test('no project: a merged issue on no project closes as today', () => {
 test('the reads ask GitHub for what the switch and the issues beneath need', () => {
   const src = readFileSync(new URL('../scripts/set-landed.mjs', import.meta.url), 'utf8');
   assert.match(src, /project\{ id number closed readme \}/);
-  assert.match(src, /subIssues\(first:100\)\{ nodes\{ number state issueType\{ name \} projectItems/);
+  assert.equal(src.match(/subIssues\(first:100\)\{ nodes\{ number state stateReason issueType\{ name \} labels\(first:30\)/g).length, 2);
 });
 
 test('on: an item with no Feature above it stays open at a merge that is not into main, and one beneath a Bug of a Feature closes', () => {
@@ -187,4 +193,47 @@ test('no key: an item with no Feature above it stays open and is named for the h
   assert.deepEqual(f.closed, []);
   assert.match(o.warns.join('\n'), /#101: no Feature is above it.*for the hub/);
   assert.match(o.sum.join('\n'), /#101/);
+});
+
+test('on: several issues of one merge are settled first, and then each has the Features above it read; one that stays open changes nothing', () => {
+  const f = fakeBoard(board({ [SECOND]: { type: 'Task', state: 'OPEN', parent: FEATURE, status: 'In review' } }), { 12: { readme: ON } });
+  const open = [];
+  const o = go(f, { PR_BODY: 'Closes #101\nCloses #102' }, () => [], () => { open.push(f.state[SECOND].state); return true; });
+  assert.deepEqual([o.followed, open], [[TASK, SECOND], ['CLOSED', 'CLOSED']]);
+  const waits = fakeBoard(board(), { 12: { readme: ON } });
+  assert.deepEqual(go(waits, {}, () => [openPull(8)]).followed, []);
+});
+
+test('on: with no project script that knows the reading the Feature is left to the hub\'s sweep and named; one that fails fails the run, the issues settled', () => {
+  const none = fakeBoard(board(), { 12: { readme: ON } });
+  const o = go(none, {}, () => [], () => false);
+  assert.equal(o.code, 0);
+  assert.match(o.sum.join('\n'), /#101: the Status of the Features above it is left to the hub's sweep/);
+  const broken = fakeBoard(board(), { 12: { readme: ON } });
+  const b = go(broken, {}, () => [], () => { throw new Error('HTTP 502'); });
+  assert.equal(b.code, 1);
+  assert.deepEqual(broken.closed, [TASK]);
+  assert.match(b.errs.join('\n'), /#101: the Status of the Features above it was not set: HTTP 502/);
+  assert.deepEqual(go(fakeBoard(board()), keyless).followed, [], 'without a key nothing is asked');
+});
+
+test('the project script is run from the checkout with the key, asked for the promises reading alone, and a copy from before it is no failure', () => {
+  const root = mkdtempSync(join(tmpdir(), 'follow-'));
+  const at = { PROJECT_SCRIPTS_ROOT: root, PR_REPO: REPO, PR_NUMBER: '7', GH_TOKEN: 'p' };
+  try {
+    assert.equal(realFollow(TASK, at), false, 'no copy');
+    assert.equal(realFollow(TASK, { ...at, PROJECT_SCRIPTS_ROOT: undefined }), false);
+    const script = followArgs(TASK, at)[0];
+    mkdirSync(dirname(script), { recursive: true });
+    const holding = (body) => { writeFileSync(script, body); return realFollow(TASK, at); };
+    assert.equal(holding(`const a = process.argv.slice(2); process.exit(a[0] === 'NXD-Solutions' && a.includes('--only-promises') && a.at(-1) === '${TASK}' && process.env.GH_TOKEN === 'p' ? 0 : 1);`), true);
+    assert.equal(holding('process.exit(2);'), false, 'an older copy refuses the flag');
+    assert.throws(() => holding("console.error('no answer'); process.exit(1);"), /no answer/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('the workflow gives the script the project scripts of the default branch, and only where there is a key', () => {
+  const yml = readFileSync(new URL('../.github/workflows/set-landed-check.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(yml, /if: \$\{\{ env\.HAS_PROJECT_KEY == 'true' \}\}\n\s+uses: actions\/checkout@v5\n\s+with:\n\s+ref: \$\{\{ github\.event\.repository\.default_branch \}\}\n\s+path: project-scripts\n/);
+  assert.match(yml, /PROJECT_SCRIPTS_ROOT: project-scripts\n/);
 });

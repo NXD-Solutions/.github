@@ -26,7 +26,7 @@ export function fakeBoard(issues, projects = {}) {
       issueType: { name: i.type },
       parent: p ? { number: Number(i.parent.split('#')[1]), repository: { nameWithOwner: i.parent.split('#')[0] }, issueType: { name: p.type }, parent: above(p.parent), subIssues: { nodes: kids(i.parent) } } : null,
       // The issues beneath it with their repository and card, for the stage restore of a candidate's merge (NXD-Solutions/dna#2432).
-      subIssues: { nodes: Object.entries(state).filter(([, v]) => v.parent === ref).map(([r, v]) => ({ number: Number(r.split('#')[1]), state: v.state, issueType: { name: v.type }, repository: { nameWithOwner: r.split('#')[0] }, projectItems: { nodes: cards(r, v) } })) },
+      subIssues: { nodes: Object.entries(state).filter(([, v]) => v.parent === ref).map(([r, v]) => ({ number: Number(r.split('#')[1]), state: v.state, stateReason: v.stateReason ?? null, issueType: { name: v.type }, labels: { nodes: (v.labels ?? []).map((name) => ({ name })) }, repository: { nameWithOwner: r.split('#')[0] }, projectItems: { nodes: cards(r, v) } })) },
       subIssuesSummary: { total: k.length, completed: k.filter((c) => c.state === 'CLOSED').length },
       projectItems: { nodes: cards(ref, i) },
     };
