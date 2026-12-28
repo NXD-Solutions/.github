@@ -13,6 +13,7 @@ export function fakeBoard(issues, projects = {}) {
   const state = structuredClone(issues);
   const closed = [];
   const writes = [];
+  const above = (ref) => (ref ? { issueType: { name: state[ref].type }, parent: above(state[ref].parent) } : null);
   const kids = (ref) => Object.entries(state).filter(([, v]) => v.parent === ref).map(([r, v]) => ({ number: Number(r.split('#')[1]), state: v.state }));
   const view = (ref) => {
     const i = state[ref];
@@ -23,7 +24,7 @@ export function fakeBoard(issues, projects = {}) {
       number: Number(ref.split('#')[1]),
       state: i.state,
       issueType: { name: i.type },
-      parent: p ? { number: Number(i.parent.split('#')[1]), repository: { nameWithOwner: i.parent.split('#')[0] }, issueType: { name: p.type }, parent: p.parent ? { issueType: { name: state[p.parent].type } } : null, subIssues: { nodes: kids(i.parent) } } : null,
+      parent: p ? { number: Number(i.parent.split('#')[1]), repository: { nameWithOwner: i.parent.split('#')[0] }, issueType: { name: p.type }, parent: above(p.parent), subIssues: { nodes: kids(i.parent) } } : null,
       // The issues beneath it with their repository and card, for the stage restore of a candidate's merge (NXD-Solutions/dna#2432).
       subIssues: { nodes: Object.entries(state).filter(([, v]) => v.parent === ref).map(([r, v]) => ({ number: Number(r.split('#')[1]), state: v.state, issueType: { name: v.type }, repository: { nameWithOwner: r.split('#')[0] }, projectItems: { nodes: cards(r, v) } })) },
       subIssuesSummary: { total: k.length, completed: k.filter((c) => c.state === 'CLOSED').length },

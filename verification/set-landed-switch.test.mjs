@@ -164,3 +164,27 @@ test('the reads ask GitHub for what the switch and the issues beneath need', () 
   assert.match(src, /project\{ id number closed readme \}/);
   assert.match(src, /subIssues\(first:100\)\{ nodes\{ number state issueType\{ name \} projectItems/);
 });
+
+test('on: an item with no Feature above it stays open at a merge that is not into main, and one beneath a Bug of a Feature closes', () => {
+  const bug = { type: 'Bug', state: 'OPEN', parent: REQUIREMENT, status: 'In review' };
+  const under = fakeBoard(board({ [TASK]: bug }), { 12: { readme: ON } });
+  const o = go(under, { PR_BASE: 'landed/alpha' });
+  assert.equal(o.code, 0, o.errs.join('\n'));
+  assert.deepEqual([under.closed, under.writes], [[], []]);
+  assert.match(o.lines.join('\n'), /#101: no Feature is above it.*until its work is on main/);
+  const off = fakeBoard(board({ [TASK]: bug }));
+  assert.equal(go(off, { PR_BASE: 'landed/alpha' }).code, 0);
+  assert.deepEqual(off.closed, [TASK], 'today it closes at that merge');
+  const deep = fakeBoard(board({ [SECOND]: { type: 'Bug', state: 'OPEN', parent: FEATURE, status: 'In progress' }, [TASK]: { type: 'Task', state: 'OPEN', parent: SECOND, status: 'In review' } }), { 12: { readme: ON } });
+  assert.equal(go(deep).code, 0);
+  assert.deepEqual(deep.closed, [TASK]);
+});
+
+test('no key: an item with no Feature above it stays open and is named for the hub, in the warning and the summary', () => {
+  const f = fakeBoard(board({ [TASK]: { type: 'Bug', state: 'OPEN', parent: REQUIREMENT, status: 'In review' } }));
+  const o = go(f, keyless);
+  assert.equal(o.code, 0, o.errs.join('\n'));
+  assert.deepEqual(f.closed, []);
+  assert.match(o.warns.join('\n'), /#101: no Feature is above it.*for the hub/);
+  assert.match(o.sum.join('\n'), /#101/);
+});

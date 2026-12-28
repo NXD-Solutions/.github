@@ -37,7 +37,7 @@ export function closedIssues(body, repo) {
 }
 
 // What an issue is and what lies beneath and above it: read with the workflow's own token, no project scope needed.
-const ISSUE_BASE = 'number state issueType{ name } subIssuesSummary{ total completed } parent{ number repository{ nameWithOwner } issueType{ name } parent{ issueType{ name } } subIssues(first:100){ nodes{ number state } } }';
+const ISSUE_BASE = 'number state issueType{ name } subIssuesSummary{ total completed } parent{ number repository{ nameWithOwner } issueType{ name } parent{ issueType{ name } parent{ issueType{ name } parent{ issueType{ name } parent{ issueType{ name } } } } } subIssues(first:100){ nodes{ number state } } }';
 const BENEATH = 'subIssues(first:100){ nodes{ number state issueType{ name } projectItems(first:50){ nodes{ project{ number } } } } }';
 const ISSUE_CARDS = 'projectItems(first:50){ nodes{ id project{ id number closed readme } status:fieldValueByName(name:"Status"){ ... on ProjectV2ItemFieldSingleSelectValue{ name } } } }';
 // With a project token the cards are read too; without one the query holds no project field, which the workflow's own token may not read.
@@ -77,6 +77,9 @@ export function readingOf(issue, ref) {
 // Decision Request beneath it changes nothing. A nested Feature counts as the Sub-Feature it is read as.
 const WORKED = ['Task', 'Bug', 'Sub-Feature', 'Feature'];
 const readFromIssues = (issue, on) => FEATURE_TYPES.includes(issue?.issueType?.name) && (issue.subIssues?.nodes ?? []).some((s) => WORKED.includes(s.issueType?.name) && (s.projectItems?.nodes ?? []).some((c) => on.includes(c.project?.number)));
+
+// featureAbove(issue) — a Feature or Sub-Feature is among the items above it, at any of the five levels the query reads.
+const featureAbove = (issue) => { for (let p = issue.parent; p; p = p.parent) if (FEATURE_TYPES.includes(p.issueType?.name)) return true; return false; };
 
 export const differsNote = ({ on, off }, { pr, repo }) => [
   `**From session:** set-landed workflow (${repo})`,
@@ -134,7 +137,17 @@ export function land(refs, gql, log, err, close = () => { throw new Error('no wa
         continue;
       }
       const open = (issue.subIssuesSummary?.total ?? 0) - (issue.subIssuesSummary?.completed ?? 0);
-      if (open > 0 && !promises) { log(`${ref}: ${open} sub-issue(s) beneath it still open: left open and as it is`); continue; }
+      if (open > 0 && !promises) {
+        const why = `${ref}: ${open} sub-issue(s) beneath it still open: left open and as it is`;
+        if (cards) log(why); else owe(`${why}, for the hub: no project token reached this run`);
+        continue;
+      }
+      // An item with no Feature above it has nobody to bring its landed work to `main`, so by promises it stays open until its work is there (NXD-Solutions/dna#2882).
+      if (issue.state === 'OPEN' && (promises || !cards) && !featureAbove(issue)) {
+        const why = `${ref}: no Feature is above it, so it stays open until its work is on main${promises ? '' : ' where its project reads done by promises'}: left open`;
+        if (promises) log(why); else owe(`${why}, for the hub: no project token reached this run`);
+        continue;
+      }
       if (kind === 'sub-feature' && (promises ? readFromIssues(issue, found.on) : !cards && (issue.subIssuesSummary?.total ?? 0) > 0)) {
         const why = `${ref}: closes on a review confirming its Guarantees${promises ? '' : ' where its project reads done by promises'}, never on a merge alone: left open`;
         if (promises) log(why); else owe(`${why}, for the hub: no project token reached this run`);
