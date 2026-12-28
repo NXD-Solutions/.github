@@ -1,0 +1,166 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { run } from '../scripts/set-landed.mjs';
+import { REPO, REQUIREMENT, FEATURE, TASK, fakeBoard, board } from './fake-board.mjs';
+
+// The promise (NXD-Solutions/.github#517, under NXD-Solutions/dna#2882): a merge handles each project's cards by the one reading of done that project's switch names, the literal `**Done by:** promises` line of its README.
+// Each guarantee is a named test with its Case and its Mutation. A fake board; no GitHub call is made. The readiness check's guarantee is in item-hash.test.mjs and ready-check.test.mjs.
+const ON = 'What the project is for.\n\n**Done by:** promises\n';
+const SECOND = `${REPO}#102`;
+const env = (over = {}) => ({ PR_MERGED: 'true', PR_BASE: 'feature/flow', PR_HEAD_REF: 'task/x', PR_NUMBER: '7', PR_REPO: REPO, PR_BODY: 'Closes #101', GH_TOKEN: 'p', CLOSE_TOKEN: 'c', ...over });
+const go = (f, over = {}, pulls = () => []) => {
+  const o = { lines: [], errs: [], warns: [], notes: [], sum: [] };
+  o.code = run({ env: env(over), gql: f.gql, close: f.close, pulls, comment: (ref, body) => o.notes.push({ ref, body }), log: (l) => o.lines.push(l), err: (l) => o.errs.push(l), warn: (l) => o.warns.push(l), summary: (l) => o.sum.push(l) });
+  return o;
+};
+const openPull = (number, body = 'Closes #101') => ({ number, state: 'open', body });
+const keyless = { GH_TOKEN: '' };
+
+test('off: a merge changes cards and closes issues as today, whatever else the README says', () => {
+  for (const readme of [null, '', 'The line `**Done by:** promises` turns it on.', '**Done by:** closing\n', '**Done by:** promises, later\n']) {
+    const f = fakeBoard(board(), { 12: { readme } });
+    const o = go(f, {}, () => [openPull(8)]);
+    assert.equal(o.code, 0, o.errs.join('\n'));
+    assert.deepEqual(f.writes, [{ ref: TASK, to: 'Done' }, { ref: FEATURE, to: 'Landed' }], String(readme));
+    assert.deepEqual(f.closed, [TASK], 'a second open pull request does not hold it back today');
+  }
+});
+
+test('off: a closed project\'s line decides nothing', () => {
+  const f = fakeBoard(board({ [TASK]: { type: 'Task', state: 'OPEN', parent: FEATURE, status: 'In review', on: [12, 9] } }), { 9: { closed: true, readme: ON } });
+  assert.equal(go(f).code, 0);
+  assert.equal(f.state[FEATURE].status, 'Landed');
+});
+
+test('on: the last issue beneath a Feature closes, and no card of the Feature is set to Landed', () => {
+  const f = fakeBoard(board(), { 12: { readme: ON.replace(/\n/g, '\r\n') } });
+  const o = go(f);
+  assert.equal(o.code, 0, o.errs.join('\n'));
+  assert.deepEqual(f.closed, [TASK]);
+  assert.deepEqual(f.writes, [{ ref: TASK, to: 'Done' }]);
+});
+
+test('on: a pull request naming the Feature itself sets it no Status, and neither does a candidate\'s merge into main', () => {
+  const named = fakeBoard(board(), { 12: { readme: ON } });
+  assert.equal(go(named, { PR_BODY: 'Closes #100' }).code, 0);
+  assert.deepEqual(named.writes, []);
+  const mixed = fakeBoard(board({ [FEATURE]: { type: 'Feature', state: 'OPEN', parent: REQUIREMENT, status: 'Landed' }, [TASK]: { type: 'Task', state: 'CLOSED', parent: FEATURE, status: 'Done' }, [SECOND]: { type: 'Task', state: 'OPEN', parent: FEATURE, status: 'Backlog' } }), { 12: { readme: ON } });
+  const o = go(mixed, { PR_BASE: 'main', PR_HEAD_REF: 'candidate/x' });
+  assert.equal(o.code, 0, o.errs.join('\n'));
+  assert.deepEqual(mixed.writes, []);
+  assert.deepEqual(o.notes, []);
+});
+
+test('on: a Feature with only a Spike beneath it, or only Tasks on another project, still holds its card', () => {
+  for (const child of [{ type: 'Spike', state: 'CLOSED', parent: FEATURE, status: 'Done' }, { type: 'Task', state: 'CLOSED', parent: FEATURE, status: 'Done', on: [] }]) {
+    const f = fakeBoard({ ...board(), [TASK]: child }, { 12: { readme: ON } });
+    assert.equal(go(f, { PR_BODY: 'Closes #100' }).code, 0);
+    assert.deepEqual(f.writes, [{ ref: FEATURE, to: 'Landed' }], child.type);
+  }
+});
+
+test('on: an open sub-issue does not stop a Task\'s own merge from closing it, and a Sub-Feature with work beneath it is never closed by a merge', () => {
+  const task = fakeBoard(board({ [SECOND]: { type: 'Task', state: 'OPEN', parent: TASK, status: 'Backlog' } }), { 12: { readme: ON } });
+  go(task);
+  assert.deepEqual(task.closed, [TASK]);
+  const sub = fakeBoard(board({ [TASK]: { type: 'Sub-Feature', state: 'OPEN', parent: FEATURE, status: 'In review' }, [SECOND]: { type: 'Task', state: 'CLOSED', parent: TASK, status: 'Done' } }), { 12: { readme: ON } });
+  const o = go(sub);
+  assert.deepEqual(sub.closed, []);
+  assert.deepEqual(sub.writes, []);
+  assert.match(o.lines.join('\n'), /#101: closes on a review confirming its Guarantees/);
+});
+
+test('on: a Task with two pull requests stays open at the first merge and closes at the second', () => {
+  const f = fakeBoard(board(), { 12: { readme: ON } });
+  const first = go(f, {}, () => [openPull(8), { number: 7, state: 'closed', body: 'Closes #101' }]);
+  assert.equal(first.code, 0);
+  assert.deepEqual(f.closed, []);
+  assert.deepEqual(f.writes, []);
+  assert.match(first.lines.join('\n'), /#101: #8 still open/);
+  go(f, {}, () => [{ number: 8, state: 'closed', body: 'Closes #101' }]);
+  assert.deepEqual(f.closed, [TASK]);
+});
+
+test('on: an open pull request that only mentions the Task, closes its Feature too, or delivers an increment does not hold it open', () => {
+  for (const body of ['See #101', 'Closes #100\nCloses #101', '**Increment:** the first half\nCloses #101', 'Closes NXD-Solutions/Other#101', null]) {
+    const f = fakeBoard(board(), { 12: { readme: ON } });
+    go(f, {}, () => [openPull(8, body)]);
+    assert.deepEqual(f.closed, [TASK], String(body));
+  }
+});
+
+test('unreadable: the item whose switch cannot be read is left alone, the other is handled, and the run fails naming the first', () => {
+  for (const broken of [{ readme: undefined }, { closed: undefined }]) {
+    const f = fakeBoard(board({ [TASK]: { type: 'Task', state: 'OPEN', parent: FEATURE, status: 'In review', on: [13] }, [SECOND]: { type: 'Task', state: 'OPEN', parent: FEATURE, status: 'In review' } }), { 13: broken });
+    const o = go(f, { PR_BODY: 'Closes #101\nCloses #102' });
+    assert.equal(o.code, 1);
+    assert.deepEqual(f.closed, [SECOND]);
+    assert.equal(f.state[TASK].status, 'In review');
+    assert.match(o.errs.join('\n'), /#101: the switch of project 13 could not be read/);
+  }
+});
+
+test('no key: an issue both readings close is closed, one with an open sub-issue stays open, and the run passes', () => {
+  const f = fakeBoard(board({ [SECOND]: { type: 'Task', state: 'OPEN', parent: FEATURE, status: 'In review' }, [`${REPO}#103`]: { type: 'Task', state: 'OPEN', parent: SECOND } }), { 12: { readme: undefined } });
+  const o = go(f, { ...keyless, PR_BODY: 'Closes #101\nCloses #102' });
+  assert.equal(o.code, 0, 'a missing key is no unreadable switch');
+  assert.deepEqual(f.closed, [TASK]);
+  assert.deepEqual(f.writes, []);
+});
+
+test('no key: a Task with another pull request open, and a Sub-Feature with issues beneath it, stay open and are named for the hub', () => {
+  const two = fakeBoard(board());
+  const o = go(two, keyless, () => [openPull(8)]);
+  assert.equal(o.code, 0);
+  assert.deepEqual(two.closed, []);
+  assert.match(o.sum.join('\n'), /#101: #8 still open.*for the hub/);
+  const sub = fakeBoard(board({ [TASK]: { type: 'Sub-Feature', state: 'OPEN', parent: FEATURE }, [SECOND]: { type: 'Task', state: 'CLOSED', parent: TASK } }));
+  const s = go(sub, keyless);
+  assert.equal(s.code, 0);
+  assert.deepEqual(sub.closed, []);
+  assert.match(s.sum.join('\n'), /#101: closes on a review.*for the hub/);
+});
+
+test('no key: pull requests that cannot be read are no "none is open": the issue stays open and the run fails', () => {
+  const f = fakeBoard(board());
+  const o = go(f, keyless, () => { throw new Error('the timeline did not answer'); });
+  assert.equal(o.code, 1);
+  assert.deepEqual(f.closed, []);
+});
+
+test('differ: an item on two open projects whose switches differ keeps its cards and stays open, and a comment on it names both', () => {
+  const f = fakeBoard(board({ [TASK]: { type: 'Task', state: 'OPEN', parent: FEATURE, status: 'In review', on: [12, 17] } }), { 17: { readme: ON } });
+  const o = go(f);
+  assert.equal(o.code, 0);
+  assert.deepEqual(f.closed, []);
+  assert.deepEqual(f.writes, []);
+  assert.equal(o.notes.length, 1);
+  assert.equal(o.notes[0].ref, TASK);
+  assert.match(o.notes[0].body, /#17 by promises, #12 by today's rules/);
+});
+
+test('differ: the Feature above keeps its card where its own projects differ, at the last merge beneath it and at a candidate\'s merge', () => {
+  const both = { type: 'Feature', state: 'OPEN', parent: REQUIREMENT, status: 'Landed', on: [12, 17] };
+  const f = fakeBoard(board({ [FEATURE]: { ...both, status: 'In progress' } }), { 17: { readme: ON } });
+  const o = go(f);
+  assert.deepEqual(f.writes, [{ ref: TASK, to: 'Done' }]);
+  assert.equal(o.notes[0].ref, FEATURE);
+  const c = fakeBoard(board({ [FEATURE]: both, [TASK]: { type: 'Task', state: 'CLOSED', parent: FEATURE, status: 'Done' }, [SECOND]: { type: 'Task', state: 'OPEN', parent: FEATURE, status: 'Backlog' } }), { 17: { readme: ON } });
+  const m = go(c, { PR_BASE: 'main', PR_HEAD_REF: 'candidate/x' });
+  assert.deepEqual(c.writes, []);
+  assert.equal(m.notes[0].ref, FEATURE);
+});
+
+test('no project: a merged issue on no project closes as today', () => {
+  const f = fakeBoard(board({ [TASK]: { type: 'Task', state: 'OPEN', parent: FEATURE, on: [] } }));
+  const o = go(f);
+  assert.equal(o.code, 0);
+  assert.deepEqual(f.closed, [TASK]);
+});
+
+test('the reads ask GitHub for what the switch and the issues beneath need', () => {
+  const src = readFileSync(new URL('../scripts/set-landed.mjs', import.meta.url), 'utf8');
+  assert.match(src, /project\{ id number closed readme \}/);
+  assert.match(src, /subIssues\(first:100\)\{ nodes\{ number state issueType\{ name \} projectItems/);
+});

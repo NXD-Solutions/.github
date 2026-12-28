@@ -26,7 +26,7 @@ function fakeProjects({ cards, projects = { 12: ['Backlog', 'In review', 'Landed
       return { data: { updateProjectV2ItemFieldValue: { projectV2Item: { id: vars.i } } } };
     }
     if (query.includes('issue(number')) {
-      const nodes = (state[`${vars.o}/${vars.r}#${vars.n}`] ?? []).map((c) => ({ id: c.id, project: { id: `P${c.project}`, number: c.project }, status: c.status ? { name: c.status } : null }));
+      const nodes = (state[`${vars.o}/${vars.r}#${vars.n}`] ?? []).map((c) => ({ id: c.id, project: { id: `P${c.project}`, number: c.project, closed: false, readme: null }, status: c.status ? { name: c.status } : null }));
       return { data: { repository: { issue: { projectItems: { nodes } } } } };
     }
     const number = Number(String(vars.p).replace(/^P/, ''));
@@ -156,7 +156,7 @@ test('an option id or issue number the API returns that looks like a number is s
   const gql = (q, v) => {
     seen.push(v);
     if (q.includes('mutation')) return { data: {} };
-    if (q.includes('issue(number')) return { data: { repository: { issue: { projectItems: { nodes: [{ id: '1234', project: { id: '99', number: 12 }, status: { name: 'In review' } }] } } } } };
+    if (q.includes('issue(number')) return { data: { repository: { issue: { projectItems: { nodes: [{ id: '1234', project: { id: '99', number: 12, closed: false, readme: null }, status: { name: 'In review' } }] } } } } };
     return { data: { node: { field: { id: '5678', options: [{ id: '98765432', name: 'Landed' }] } } } };
   };
   land([`${REPO}#3003`], gql, () => {}, () => {});
