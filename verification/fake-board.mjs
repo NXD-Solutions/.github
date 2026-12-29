@@ -5,11 +5,15 @@ export const OTHER = 'NXD-Solutions/Other';
 export const OPT = { landed: 'opt-landed', done: 'opt-done', review: 'opt-review', backlog: 'opt-backlog', progress: 'opt-progress', ready: 'opt-ready' };
 export const NAME = { 'opt-landed': 'Landed', 'opt-done': 'Done', 'opt-review': 'In review', 'opt-backlog': 'Backlog', 'opt-progress': 'In progress', 'opt-ready': 'Ready' };
 
-// issues: { 'owner/repo#n': { type, state, parent?: 'owner/repo#m', status } }; one card per issue, on project 12.
-export function fakeBoard(issues) {
+// issues: { 'owner/repo#n': { type, state, parent?: 'owner/repo#m', status, on?: [project numbers] } }; one card per issue, on project 12, unless `on` names others. A card's Status is the issue's, the same on each.
+// projects: { n: { closed, readme } } for a project that is not an open one with no README; a project given as `undefined` fields is one whose read did not come back.
+export function fakeBoard(issues, projects = {}) {
+  const project = (n) => ({ id: `P${n}`, number: n, closed: false, readme: null, ...projects[n] });
+  const cards = (ref, i) => (i.on ?? [12]).map((n) => ({ id: `card:${ref}@${n}`, project: project(n), status: i.status ? { name: i.status } : null }));
   const state = structuredClone(issues);
   const closed = [];
   const writes = [];
+  const above = (ref) => (ref ? { issueType: { name: state[ref].type }, parent: above(state[ref].parent) } : null);
   const kids = (ref) => Object.entries(state).filter(([, v]) => v.parent === ref).map(([r, v]) => ({ number: Number(r.split('#')[1]), state: v.state }));
   const view = (ref) => {
     const i = state[ref];
@@ -20,16 +24,16 @@ export function fakeBoard(issues) {
       number: Number(ref.split('#')[1]),
       state: i.state,
       issueType: { name: i.type },
-      parent: p ? { number: Number(i.parent.split('#')[1]), repository: { nameWithOwner: i.parent.split('#')[0] }, issueType: { name: p.type }, parent: p.parent ? { issueType: { name: state[p.parent].type } } : null, subIssues: { nodes: kids(i.parent) } } : null,
+      parent: p ? { number: Number(i.parent.split('#')[1]), repository: { nameWithOwner: i.parent.split('#')[0] }, issueType: { name: p.type }, parent: above(p.parent), subIssues: { nodes: kids(i.parent) } } : null,
       // The issues beneath it with their repository and card, for the stage restore of a candidate's merge (NXD-Solutions/dna#2432).
-      subIssues: { nodes: Object.entries(state).filter(([, v]) => v.parent === ref).map(([r, v]) => ({ number: Number(r.split('#')[1]), state: v.state, repository: { nameWithOwner: r.split('#')[0] }, projectItems: { nodes: [{ status: v.status ? { name: v.status } : null }] } })) },
+      subIssues: { nodes: Object.entries(state).filter(([, v]) => v.parent === ref).map(([r, v]) => ({ number: Number(r.split('#')[1]), state: v.state, stateReason: v.stateReason ?? null, issueType: { name: v.type }, labels: { nodes: (v.labels ?? []).map((name) => ({ name })) }, repository: { nameWithOwner: r.split('#')[0] }, projectItems: { nodes: cards(r, v) } })) },
       subIssuesSummary: { total: k.length, completed: k.filter((c) => c.state === 'CLOSED').length },
-      projectItems: { nodes: [{ id: `card:${ref}`, project: { id: 'P12', number: 12 }, status: i.status ? { name: i.status } : null }] },
+      projectItems: { nodes: cards(ref, i) },
     };
   };
   const gql = (query, vars) => {
     if (query.includes('mutation')) {
-      const ref = vars.i.replace('card:', '');
+      const ref = vars.i.replace('card:', '').replace(/@\d+$/, '');
       writes.push({ ref, to: NAME[vars.o] });
       state[ref].status = NAME[vars.o];
       return { data: { updateProjectV2ItemFieldValue: { projectV2Item: { id: vars.i } } } };

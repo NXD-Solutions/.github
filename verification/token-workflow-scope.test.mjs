@@ -36,7 +36,7 @@ test('Guarantee 1, Case: a token lacking the right or whose rights cannot be rea
 });
 
 test('Guarantee 1, Mutation: only an observed `present` lets the callers flow', () => {
-  assert.deepEqual(callersFor({ registry, repo: MARKED, workflowScope: PRESENT }), ['pr-names-issue.yml', 'set-landed.yml', 'review-verdict.yml', 'ready-check.yml', 'main-depends-only-on-releases.yml', 'landing-gate.yml', 'landing-admission.yml', 'landing-test.yml']);
+  assert.deepEqual(callersFor({ registry, repo: MARKED, workflowScope: PRESENT }), ['pr-names-issue.yml', 'set-landed.yml', 'review-verdict.yml', 'ready-check.yml', 'main-depends-only-on-releases.yml', 'closes-no-feature.yml', 'landing-gate.yml', 'landing-admission.yml', 'landing-test.yml']);
 });
 
 test('Guarantee 2: a read that fails never throws and never fails the run: it reads as cannot be read', () => {

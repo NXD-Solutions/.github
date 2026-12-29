@@ -9,7 +9,7 @@ import { REPO, fakeBoard, REQUIREMENT, FEATURE, TASK, board } from './fake-board
 
 const ENV = { PR_MERGED: 'true', PR_BASE: 'feature/flow', PR_REPO: REPO, CLOSE_TOKEN: 'c' };
 const out = () => ({ lines: [], errs: [], warns: [], sum: [], log(l) { this.lines.push(l); }, err(l) { this.errs.push(l); }, warn(l) { this.warns.push(l); }, summary(l) { this.sum.push(l); } });
-const go = (f, body, env = {}) => { const o = out(); const code = run({ env: { ...ENV, ...env, PR_BODY: body }, gql: f.gql, close: f.close, log: (l) => o.log(l), err: (l) => o.err(l), warn: (l) => o.warn(l), summary: (l) => o.summary(l) }); return { code, o }; };
+const go = (f, body, env = {}) => { const o = out(); const code = run({ env: { ...ENV, ...env, PR_BODY: body }, gql: f.gql, close: f.close, pulls: () => [], log: (l) => o.log(l), err: (l) => o.err(l), warn: (l) => o.warn(l), summary: (l) => o.summary(l) }); return { code, o }; };
 
 test('with no project token a Task is closed with the workflow\'s own token, its card is not written, and the run is green with a warning naming it', () => {
   const f = fakeBoard(board());
@@ -37,7 +37,7 @@ test('Mutation: a close that fails fails the run, with or without a project toke
   for (const env of [{}, { GH_TOKEN: 't' }]) {
     const f = fakeBoard(board());
     const o = out();
-    const code = run({ env: { ...ENV, ...env, PR_BODY: 'Closes #101' }, gql: f.gql, close: () => { throw new Error('issues: write was refused'); }, log() {}, err: (l) => o.err(l), warn: (l) => o.warn(l), summary() {} });
+    const code = run({ env: { ...ENV, ...env, PR_BODY: 'Closes #101' }, gql: f.gql, close: () => { throw new Error('issues: write was refused'); }, pulls: () => [], log() {}, err: (l) => o.err(l), warn: (l) => o.warn(l), summary() {} });
     assert.equal(code, 1, JSON.stringify(env));
     assert.match(o.errs.join('\n'), /#101.*issues: write was refused/);
   }
@@ -63,12 +63,13 @@ test('with no project token, the last sub-issue closed leaves its top-level Feat
   assert.match(o.sum.join('\n'), /#100/);
 });
 
-test('with no project token, a Task with a sub-issue open is left open and as it is, and the run is green with nothing owed', () => {
+test('with no project token, a Task with a sub-issue open is left open and as it is, named for the hub, and the run is green', () => {
   const f = fakeBoard(board({ [`${REPO}#102`]: { type: 'Task', state: 'OPEN', parent: TASK, status: 'In progress' } }));
   const { code, o } = go(f, 'Closes #101');
   assert.equal(code, 0);
   assert.deepEqual(f.closed, []);
-  assert.deepEqual(o.warns, []);
+  assert.match(o.warns.join('\n'), /#101.*still open.*for the hub/);
+  assert.match(o.sum.join('\n'), /#101/);
 });
 
 test('with no project token, a Task already closed is not closed twice and no card write is claimed', () => {

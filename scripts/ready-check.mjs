@@ -7,7 +7,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { EXEMPT_HEAD_PREFIXES } from './pr-names-issue.mjs';
-import { itemHash } from './item-hash.mjs';
+import { hashStands, itemHash } from './item-hash.mjs';
 
 export const CONTEXT = 'ready-check';
 export const DESCRIPTION_MAX = 140; // GitHub keeps 140 characters of a status description.
@@ -37,7 +37,7 @@ export function verdictOf({ ref, type, labels, body, notes, moreNotes }) {
   if (!accepted) return { ok: false, why: moreNotes ? `${ref}: no acceptance among the notes read; it has more than were read` : `${ref}: its building team has not accepted it` };
   if (accepted.hash === null) return { ok: false, why: `${ref}: its newest acceptance carries no hash` };
   const present = itemHash(body);
-  if (accepted.hash !== present) return { ok: false, why: `${ref}: its acceptance is at ${accepted.hash}, its lines are now ${present}` };
+  if (!hashStands(accepted.hash, body)) return { ok: false, why: `${ref}: its acceptance is at ${accepted.hash}, its lines are now ${present}` };
   return { ok: true };
 }
 

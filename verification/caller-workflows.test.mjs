@@ -18,7 +18,7 @@ const OTHER = 'NXD-Solutions/without';
 const registry = { overrides: { [MARKED]: { 'landing-gate': true } } };
 
 test('a marked repository gets the set-landed, review-verdict, landing-gate and landing-admission callers beside the other callers', () => {
-  assert.deepEqual(callers({ registry, repo: MARKED }), ['pr-names-issue.yml', 'set-landed.yml', 'review-verdict.yml', 'ready-check.yml', 'main-depends-only-on-releases.yml', 'landing-gate.yml', 'landing-admission.yml', 'landing-test.yml']);
+  assert.deepEqual(callers({ registry, repo: MARKED }), ['pr-names-issue.yml', 'set-landed.yml', 'review-verdict.yml', 'ready-check.yml', 'main-depends-only-on-releases.yml', 'closes-no-feature.yml', 'landing-gate.yml', 'landing-admission.yml', 'landing-test.yml']);
 });
 
 test('the token\'s observed right is the only switch: a registry that still carries the removed one, set to false, sends the same files', () => {
@@ -27,14 +27,14 @@ test('the token\'s observed right is the only switch: a registry that still carr
 });
 
 test('an unmarked repository gets the other caller, set-landed and review-verdict, and never the landing-gate or landing-admission caller (mutation: copied to an unmarked repository)', () => {
-  assert.deepEqual(callers({ registry, repo: OTHER }), ['pr-names-issue.yml', 'set-landed.yml', 'review-verdict.yml', 'ready-check.yml', 'main-depends-only-on-releases.yml']);
-  assert.deepEqual(callers({ registry: {}, repo: OTHER }), ['pr-names-issue.yml', 'set-landed.yml', 'review-verdict.yml', 'ready-check.yml', 'main-depends-only-on-releases.yml']);
+  assert.deepEqual(callers({ registry, repo: OTHER }), ['pr-names-issue.yml', 'set-landed.yml', 'review-verdict.yml', 'ready-check.yml', 'main-depends-only-on-releases.yml', 'closes-no-feature.yml']);
+  assert.deepEqual(callers({ registry: {}, repo: OTHER }), ['pr-names-issue.yml', 'set-landed.yml', 'review-verdict.yml', 'ready-check.yml', 'main-depends-only-on-releases.yml', 'closes-no-feature.yml']);
 });
 
 test('only the value true marks a repository: false, a string or an empty key does not', () => {
   for (const value of [false, 'true', null, 1]) {
     const r = { overrides: { [MARKED]: { 'landing-gate': value } } };
-    assert.deepEqual(callers({ registry: r, repo: MARKED }), ['pr-names-issue.yml', 'set-landed.yml', 'review-verdict.yml', 'ready-check.yml', 'main-depends-only-on-releases.yml'], String(value));
+    assert.deepEqual(callers({ registry: r, repo: MARKED }), ['pr-names-issue.yml', 'set-landed.yml', 'review-verdict.yml', 'ready-check.yml', 'main-depends-only-on-releases.yml', 'closes-no-feature.yml'], String(value));
   }
 });
 
@@ -51,7 +51,7 @@ test('the command line prints one file name per line, for the repository asked a
   const dir = mkdtempSync(join(tmpdir(), 'callers-'));
   const file = join(dir, 'registry.json');
   const run = (r, repo) => { writeFileSync(file, JSON.stringify(r)); return execFileSync('node', [new URL('../scripts/caller-workflows.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), '--registry', file, '--workflow-scope', 'present', '--repo', repo], { encoding: 'utf8' }); };
-  assert.equal(run(registry, MARKED), 'pr-names-issue.yml\nset-landed.yml\nreview-verdict.yml\nready-check.yml\nmain-depends-only-on-releases.yml\nlanding-gate.yml\nlanding-admission.yml\nlanding-test.yml\n');
+  assert.equal(run(registry, MARKED), 'pr-names-issue.yml\nset-landed.yml\nreview-verdict.yml\nready-check.yml\nmain-depends-only-on-releases.yml\ncloses-no-feature.yml\nlanding-gate.yml\nlanding-admission.yml\nlanding-test.yml\n');
 });
 
 test('the registry points to the script for which files are sent and names none of them, so no second list can go out of date', () => {
