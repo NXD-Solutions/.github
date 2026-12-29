@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { check, closingQuery, container, decide, EXEMPT_HEAD_PREFIXES, failureAnnotation, readClosing } from '../scripts/closes-no-feature.mjs';
+import { check, closingQuery, container, decide, EXEMPT_HEAD_PREFIXES, failureAnnotation, MAX_PAGES, MAX_REFS, namedElsewhere, readClosing } from '../scripts/closes-no-feature.mjs';
 import { decide as deliveredDecide, check as deliveredCheck, readHeld } from '../scripts/feature-closes-delivered.mjs';
 import { callersFor } from '../scripts/caller-workflows.mjs';
 import { REPO, OTHER, FEATURE, TASK, REQUIREMENT, fakeBoard, board } from './fake-board.mjs';
@@ -84,7 +84,7 @@ test('another repository: GitHub closes an issue of another repository too, so i
 });
 
 test('an issue the token cannot see is never a pass: a null node, or one GitHub counts and leaves out, fails the check and says why', () => {
-  const page = (nodes, totalCount) => () => JSON.stringify({ data: { repository: { pullRequest: { closingIssuesReferences: { totalCount, nodes } } } } });
+  const page = (nodes, totalCount) => () => JSON.stringify({ data: { repository: { pullRequest: { closingIssuesReferences: { totalCount, nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } } });
   const nulled = readClosing({ repo: REPO, number: 7, cards: true }, page([issue(101, 'Task', 0), null], 2));
   assert.deepEqual([nulled.issues.length, nulled.unreadable, nulled.truncated], [1, 1, false]);
   const omitted = readClosing({ repo: REPO, number: 7, cards: true }, page([issue(101, 'Task', 0)], 2));
@@ -104,6 +104,13 @@ test('an issue the text names and GitHub does not list fails the check, so one l
   assert.equal(listed.status, 'pass', 'an example in a code fence names nothing');
 });
 
+test('only other repositories\' names are compared, and inline code names nothing (F5)', () => {
+  assert.deepEqual(namedElsewhere('Closes #2859 and Closes NXD-Solutions/dna#1', REPO), ['NXD-Solutions/dna#1']);
+  assert.deepEqual(namedElsewhere(`See \`Closes ${REPO}#2859\` and \`Closes NXD-Solutions/dna#1\``, REPO), []);
+  const own = check({ ...PR, body: `mentions \`Closes #2859\`; Closes ${REPO}#2860`, read: () => ({ issues: [], truncated: false }) });
+  assert.equal(own.status, 'pass', 'this repository\'s own list is complete: an own-repository name GitHub does not list is not refused');
+});
+
 test('scope: a release or the distribution\'s own pull request, and a pull request into another branch, are not checked', () => {
   const boom = () => assert.fail('nothing is read for a pull request that is not checked');
   for (const pr of [{ headRef: 'release/platform-56.0.0' }, { headRef: 'automated/update-ai-coding-rules' }, { baseRef: 'landed/mvp' }, { baseRef: 'feature/flow' }]) {
@@ -114,8 +121,13 @@ test('scope: a release or the distribution\'s own pull request, and a pull reque
 test('a read that fails or stops short is never a pass', () => {
   assert.equal(decide({ ...PR, truncated: true, issues: [] }).status, 'fail');
   assert.throws(() => readClosing({ repo: REPO, number: 7, cards: true }, () => JSON.stringify({ data: { repository: { pullRequest: null } } })), /could not be read/);
-  const read = readClosing({ repo: REPO, number: 7, cards: true }, () => JSON.stringify({ data: { repository: { pullRequest: { closingIssuesReferences: { totalCount: 101, nodes: Array.from({ length: 100 }, (_, i) => issue(i + 1, 'Task', 0)) } } } } }));
-  assert.equal(read.truncated, true, 'a full page with more counted is a bound hit, not an unreadable issue');
+  const pages = (n, more, total) => JSON.stringify({ data: { repository: { pullRequest: { closingIssuesReferences: { totalCount: total, pageInfo: { hasNextPage: more, endCursor: `c${n}` }, nodes: Array.from({ length: 100 }, (_, i) => issue(n * 100 + i, 'Task', 0)) } } } } });
+  let calls = 0;
+  const two = readClosing({ repo: REPO, number: 7, cards: true }, () => { calls += 1; return pages(calls, calls < 2, 200); });
+  assert.deepEqual([two.issues.length, two.truncated, two.unreadable, calls], [200, false, 0, 2], 'a candidate closing more than a hundred is read to the end (F4: 111 and 128 observed)');
+  const endless = readClosing({ repo: REPO, number: 7, cards: true }, () => pages(1, true, 5000));
+  assert.deepEqual([endless.truncated, endless.issues.length], [true, MAX_REFS]);
+  assert.equal(MAX_REFS, 100 * MAX_PAGES);
   assert.throws(() => decide({ ...PR, issues: [issue(100, 'Feature', 2, [{ project: { number: 12, closed: false } }])] }), /could not be read/, 'a README that did not come back is a failed read');
   assert.match(failureAnnotation(new Error('gh api failed: HTTP 502\nmore')), /^::error title=Could not read what this pull request closes::gh api failed: HTTP 502\. /);
 });

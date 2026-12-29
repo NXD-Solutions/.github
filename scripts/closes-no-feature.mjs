@@ -9,12 +9,16 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readingOf } from './set-landed.mjs';
 import { closingRefs } from './feature-closes-delivered.mjs';
+import { withoutExamples } from './pr-names-issue.mjs';
 
 // Head branches whose pull requests close no Feature by nature: the distribution's own, and a release.
 export const EXEMPT_HEAD_PREFIXES = ['automated/', 'release/'];
 export const FEATURE_TYPES = ['Feature', 'Sub-Feature'];
-// GitHub reads at most this many closing references per pull request in one call; a pull request that names more is not read to the end, and the check fails and says so.
-export const MAX_REFS = 100;
+// GitHub gives at most PAGE_SIZE closing references per call, so the list is read page by page (a real candidate closed 128), up to a bound; a list longer than the bound fails the check and says so.
+export const PAGE_SIZE = 100;
+export const MAX_PAGES = 10;
+export const MAX_REFS = PAGE_SIZE * MAX_PAGES;
+export const MAX_OUTPUT = 256 * 1024 * 1024;
 
 // container(issue) — a Feature or Sub-Feature with an issue beneath it, open or closed: closed by `moveto: done`, never by a merge.
 export const container = (issue) => FEATURE_TYPES.includes(issue?.issueType?.name) && (issue?.subIssuesSummary?.total ?? 0) > 0;
@@ -23,8 +27,8 @@ export const container = (issue) => FEATURE_TYPES.includes(issue?.issueType?.nam
 // `issues`: what the pull request closes, as GitHub lists it: { number, repository: { nameWithOwner }, issueType, subIssuesSummary, projectItems? }, in this repository or another: GitHub closes an issue
 // of another repository too (observed: NXD-Solutions/.github#442 closed NXD-Solutions/dna#2346 at its merge). `unreadable` counts the references GitHub counted and did not show, an issue the token cannot see:
 // never a pass. `cards` is false when no project token was given, so no switch could be read.
-// `named`: the issues the pull request's text names after a closing keyword (`closingRefs`). One GitHub does not list fails the check: an issue the token cannot see may be left out of both list and count,
-// and the text is the one place it still shows. A linked branch or sidebar link to such an issue shows nowhere: that residual is stated on NXD-Solutions/.github#521.
+// `named`: the issues of other repositories the pull request's text names after a closing keyword (`namedElsewhere`). One GitHub does not list fails the check: GitHub leaves out of both list and count
+// an issue of another repository the token cannot see (observed: case 13 on NXD-Solutions/.github#408), and the text is the one place it still shows. This repository's own list is complete, so its names are not compared. A linked branch or sidebar link to such an issue shows nowhere: that residual is stated on NXD-Solutions/.github#521.
 export function decide({ headRef, baseRef, defaultBranch, issues = [], truncated = false, unreadable = 0, cards = true, named = [] }) {
   const exempt = EXEMPT_HEAD_PREFIXES.find((p) => (headRef ?? '').startsWith(p));
   if (exempt) return { status: 'skip', message: `Skipped: a pull request from \`${exempt}*\` closes no Feature.`, refused: [] };
@@ -57,14 +61,18 @@ export function decide({ headRef, baseRef, defaultBranch, issues = [], truncated
   return { status: 'pass', message: 'This pull request closes no Feature or Sub-Feature with an issue beneath it on a project that reads done by promises.', refused: [] };
 }
 
+// namedElsewhere(body, repo) → the issues of other repositories named after a closing keyword, fenced examples and HTML comments dropped first, then inline code.
+export const namedElsewhere = (body, repo) => closingRefs(withoutExamples(body).replace(/`[^`\n]*`/g, ''), repo).filter((ref) => ref.split('#')[0].toLowerCase() !== (repo ?? '').toLowerCase());
+
 const CARDS = ' projectItems(first:50){ nodes{ project{ number closed readme } } }';
-export const closingQuery = (cards) => 'query($owner:String!,$name:String!,$number:Int!){ repository(owner:$owner,name:$name){ pullRequest(number:$number){ closingIssuesReferences(first:'
-  + MAX_REFS + '){ totalCount nodes{ number repository{ nameWithOwner } issueType{ name } subIssuesSummary{ total }' + (cards ? CARDS : '') + ' } } } } }';
+export const closingQuery = (cards) => 'query($owner:String!,$name:String!,$number:Int!,$after:String){ repository(owner:$owner,name:$name){ pullRequest(number:$number){ closingIssuesReferences(first:'
+  + PAGE_SIZE + ', after:$after){ totalCount pageInfo{ hasNextPage endCursor } nodes{ number repository{ nameWithOwner } issueType{ name } subIssuesSummary{ total }' + (cards ? CARDS : '') + ' } } } } }';
 
 // A refused call names what GitHub said, never only that the command failed.
 const gh = (args, token) => {
   try {
-    return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GH_TOKEN: token } });
+    // A page of a hundred issues, each with its projects' READMEs, runs past the default 1 MB of output (observed on Manager-Assistant-v2#3783: ENOBUFS).
+    return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: MAX_OUTPUT, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GH_TOKEN: token } });
   } catch (e) {
     throw new Error(`gh api failed: ${String(e.stderr || e.message).trim().split('\n')[0]}`);
   }
@@ -73,13 +81,20 @@ const gh = (args, token) => {
 // readClosing({ repo, number, cards }) → { issues, truncated }: what GitHub will close when the pull request merges, with each issue's project switches where a project token was given.
 export function readClosing({ repo, number, cards, token }, run = gh) {
   const [owner, name] = repo.split('/');
-  const out = JSON.parse(run(['api', 'graphql', '-f', `query=${closingQuery(cards)}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${number}`], token));
-  const refs = out?.data?.repository?.pullRequest?.closingIssuesReferences;
-  if (!refs) throw new Error(`the issues ${repo}#${number} closes could not be read`);
-  // An issue the token cannot see comes back as a null node, or is left out of the nodes while the count keeps it: either is counted as unreadable. One GitHub leaves out of the count too cannot be seen here.
-  const issues = refs.nodes.filter(Boolean);
-  const truncated = refs.nodes.length >= MAX_REFS && refs.totalCount > refs.nodes.length;
-  return { issues, truncated, unreadable: truncated ? 0 : refs.totalCount - issues.length };
+  const issues = [];
+  let after = null;
+  let total = 0;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const out = JSON.parse(run(['api', 'graphql', '-f', `query=${closingQuery(cards)}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${number}`, ...(after ? ['-f', `after=${after}`] : [])], token));
+    const refs = out?.data?.repository?.pullRequest?.closingIssuesReferences;
+    if (!refs) throw new Error(`the issues ${repo}#${number} closes could not be read`);
+    total = refs.totalCount;
+    // An issue the token cannot see may come back as a null node, or be left out of the nodes while the count keeps it: either is counted as unreadable. One left out of both shows only in the text (decide's `named`).
+    issues.push(...refs.nodes.filter(Boolean));
+    if (!refs.pageInfo?.hasNextPage) return { issues, truncated: false, unreadable: Math.max(0, total - issues.length) };
+    after = refs.pageInfo.endCursor;
+  }
+  return { issues, truncated: true, unreadable: 0 };
 }
 
 // check({ ...pr, read }) → decide's answer. A pull request that is not checked reads nothing; a failed read throws, so a missing read is never taken for "closes nothing".
@@ -87,7 +102,7 @@ export function check({ read, ...pr }) {
   const skipped = decide({ ...pr, issues: [] });
   if (skipped.status === 'skip') return skipped;
   const { issues, truncated, unreadable = 0 } = read();
-  return decide({ ...pr, issues, truncated, unreadable, named: closingRefs(pr.body ?? '', pr.repo) });
+  return decide({ ...pr, issues, truncated, unreadable, named: namedElsewhere(pr.body, pr.repo) });
 }
 
 export const failureAnnotation = (error) =>
