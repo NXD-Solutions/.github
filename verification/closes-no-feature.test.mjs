@@ -168,7 +168,7 @@ test('the pair agrees: the closing-lines check never asks a Feature PR to close 
 });
 
 test('every subscriber receives the caller, which runs on pull requests into main, passes the project token and grants only reads', () => {
-  const callers = callersFor({ registry: { 'distribute-caller-workflows': true }, repo: 'NXD-Solutions/x', workflowScope: 'present' });
+  const callers = callersFor({ registry: {}, repo: 'NXD-Solutions/x', workflowScope: 'present' });
   assert.ok(callers.includes('closes-no-feature.yml'));
   const caller = readFileSync(new URL('../distributed/closes-no-feature.yml', import.meta.url), 'utf8');
   assert.match(caller, /branches:\n\s+- main/);

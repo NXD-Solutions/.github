@@ -3,19 +3,17 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-// The callers every subscriber receives while the registry's global flag is true: the PR names its issue, the merged work is settled (`set-landed.yml`: every Feature has a branch, so every repository has use for it; NXD-Solutions/dna#2260), and a pull request into the default branch is held while a review's request for changes is the latest word on it (`review-verdict.yml`: every repository merges into `main`; NXD-Solutions/dna#2475), and nothing closes a Feature that only `moveto: done` closes (`closes-no-feature.yml`, NXD-Solutions/.github#521).
+// The callers every subscriber receives: the PR names its issue, the merged work is settled (`set-landed.yml`: every Feature has a branch, so every repository has use for it; NXD-Solutions/dna#2260), and a pull request into the default branch is held while a review's request for changes is the latest word on it (`review-verdict.yml`: every repository merges into `main`; NXD-Solutions/dna#2475).
 export const EVERY_SUBSCRIBER = ['pr-names-issue.yml', 'set-landed.yml', 'review-verdict.yml', 'ready-check.yml', 'main-depends-only-on-releases.yml', 'closes-no-feature.yml'];
 // The callers only a repository the registry marks `landing-gate: true` receives, because only a repository with a landing branch has use for them: the full test's gate and the admission of a pull request into the landing branch.
 export const MARKED_ONLY = [{ key: 'landing-gate', file: 'landing-gate.yml' }, { key: 'landing-gate', file: 'landing-admission.yml' }, { key: 'landing-gate', file: 'landing-test.yml' }];
 
 // Returns the file names (under `distributed/`) the repository receives, in a fixed order.
-// Nothing is copied while `distribute-caller-workflows` is not true, marked or not: a push of a workflow file needs the `workflow` scope on REPOS_PAT,
-// and a refused push would fail every repo's sync. Nor is anything copied unless the run observed that the token can push one (`workflowScope` is `present`,
-// from token-workflow-scope.mjs): a scope that is missing or cannot be read withholds the callers and never fails a sync (NXD-Solutions/dna#2390).
+// Nothing is copied unless the run observed that the token can push a workflow file (`workflowScope` is `present`, from token-workflow-scope.mjs): a refused push would
+// fail every repo's sync, so a scope that is missing or cannot be read withholds the callers and never fails one (NXD-Solutions/dna#2390). The token's right is the only switch.
 export function callersFor({ registry, repo, workflowScope }) {
   if (workflowScope !== 'present') return [];
-  if (registry?.['distribute-caller-workflows'] !== true) return [];
-  const override = registry.overrides?.[repo] ?? {};
+  const override = registry?.overrides?.[repo] ?? {};
   return [...EVERY_SUBSCRIBER, ...MARKED_ONLY.filter(({ key }) => override[key] === true).map(({ file }) => file)];
 }
 
