@@ -18,19 +18,20 @@ export const MAX_REFS = 100;
 // container(issue) — a Feature or Sub-Feature with an issue beneath it, open or closed: closed by `moveto: done`, never by a merge.
 export const container = (issue) => FEATURE_TYPES.includes(issue?.issueType?.name) && (issue?.subIssuesSummary?.total ?? 0) > 0;
 
-// decide({ headRef, baseRef, defaultBranch, repo, issues, truncated, cards }) → { status: 'pass' | 'fail' | 'skip', message, refused }.
-// `issues`: what the pull request closes, as GitHub lists it: { number, repository: { nameWithOwner }, issueType, subIssuesSummary, projectItems? }. `cards` is false when no project token was given,
-// so no switch could be read. An issue of another repository is left out: GitHub does not close it (`pr-body.md`).
-export function decide({ headRef, baseRef, defaultBranch, repo, issues = [], truncated = false, cards = true }) {
+// decide({ headRef, baseRef, defaultBranch, issues, truncated, unreadable, cards }) → { status: 'pass' | 'fail' | 'skip', message, refused }.
+// `issues`: what the pull request closes, as GitHub lists it: { number, repository: { nameWithOwner }, issueType, subIssuesSummary, projectItems? }, in this repository or another: GitHub closes an issue
+// of another repository too (observed: NXD-Solutions/.github#442 closed NXD-Solutions/dna#2346 at its merge). `unreadable` counts the references GitHub counted and did not show, an issue the token cannot see:
+// never a pass. `cards` is false when no project token was given, so no switch could be read.
+export function decide({ headRef, baseRef, defaultBranch, issues = [], truncated = false, unreadable = 0, cards = true }) {
   const exempt = EXEMPT_HEAD_PREFIXES.find((p) => (headRef ?? '').startsWith(p));
   if (exempt) return { status: 'skip', message: `Skipped: a pull request from \`${exempt}*\` closes no Feature.`, refused: [] };
   if (baseRef !== defaultBranch) return { status: 'skip', message: `Skipped: a pull request into \`${baseRef}\` closes nothing; GitHub closes only on a merge into \`${defaultBranch}\`.`, refused: [] };
   if (truncated) return { status: 'fail', message: `GitHub lists more than ${MAX_REFS} issues this pull request closes, and they were not read to the end, so a Feature among them could be missed.`, refused: [] };
+  if (unreadable) return { status: 'fail', message: `GitHub counts ${unreadable} more ${unreadable > 1 ? 'issues' : 'issue'} this pull request closes than the check's token can read, most likely in a private repository it cannot see, so a Feature among them could be missed. Give the repository the secret PROJECTS_PAT, which reads every repository of the organisation, or take the reference out.`, refused: [] };
   const refused = [];
   const unread = [];
   for (const issue of issues) {
     const ref = `${issue.repository?.nameWithOwner}#${issue.number}`;
-    if ((issue.repository?.nameWithOwner ?? '').toLowerCase() !== (repo ?? '').toLowerCase()) continue;
     if (!container(issue)) continue;
     if (!cards) { unread.push(ref); continue; }
     const { on } = readingOf(issue, ref);
@@ -69,15 +70,18 @@ export function readClosing({ repo, number, cards, token }, run = gh) {
   const out = JSON.parse(run(['api', 'graphql', '-f', `query=${closingQuery(cards)}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${number}`], token));
   const refs = out?.data?.repository?.pullRequest?.closingIssuesReferences;
   if (!refs) throw new Error(`the issues ${repo}#${number} closes could not be read`);
-  return { issues: refs.nodes, truncated: refs.totalCount > refs.nodes.length };
+  // An issue the token cannot see comes back as a null node, or is left out of the nodes while the count keeps it: either is counted as unreadable. One GitHub leaves out of the count too cannot be seen here.
+  const issues = refs.nodes.filter(Boolean);
+  const truncated = refs.nodes.length >= MAX_REFS && refs.totalCount > refs.nodes.length;
+  return { issues, truncated, unreadable: truncated ? 0 : refs.totalCount - issues.length };
 }
 
 // check({ ...pr, read }) → decide's answer. A pull request that is not checked reads nothing; a failed read throws, so a missing read is never taken for "closes nothing".
 export function check({ read, ...pr }) {
   const skipped = decide({ ...pr, issues: [] });
   if (skipped.status === 'skip') return skipped;
-  const { issues, truncated } = read();
-  return decide({ ...pr, issues, truncated });
+  const { issues, truncated, unreadable = 0 } = read();
+  return decide({ ...pr, issues, truncated, unreadable });
 }
 
 export const failureAnnotation = (error) =>

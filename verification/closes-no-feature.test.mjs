@@ -57,8 +57,8 @@ test('Guarantee 2: a candidate into main is checked like any other: a Feature wi
 });
 
 test('Guarantee 2, the candidate\'s lines: the closing lines a candidate is cut with name no such Feature, so a Feature that is not done never refuses the candidate', () => {
-  // The candidate's body is cut from the issues its landing pull requests closed (`tools/github/github-workflow.md`, *Candidate branch*). A Feature with issues beneath it is never among them
-  // once this check stands: its own pull request into the landing branch never named it (set-landed leaves it open, Guarantee 3), and a Feature PR into main that named it was refused here.
+  // A candidate's lines are copied from the pull requests merged into its landing branch, where this check does not run, so a Feature with issues beneath it can be among them;
+  // the candidate is then refused like any other pull request (Guarantee 1), and the rule for cutting a candidate leaves such a Feature out (NXD-Solutions/dna#2892). Here, lines without one pass.
   const lines = [issue(101, 'Task', 0), issue(102, 'Bug', 0), issue(120, 'Feature', 0)];
   assert.equal(decide({ ...PR, headRef: 'candidate/x', issues: lines }).status, 'pass');
 });
@@ -76,8 +76,26 @@ test('Mutation 4: the check refuses every Feature: one with nothing beneath it p
   assert.equal(container({ issueType: { name: 'Requirement' }, subIssuesSummary: { total: 4 } }), false);
 });
 
-test('scope: an issue of another repository, which GitHub does not close, a release or the distribution\'s own pull request, and a pull request into another branch, are not refused', () => {
-  assert.equal(decide({ ...PR, issues: [issue(5, 'Feature', 2, [project(12, ON)], OTHER)] }).status, 'pass');
+test('another repository: GitHub closes an issue of another repository too, so it is checked like any other', () => {
+  const r = decide({ ...PR, issues: [issue(5, 'Feature', 2, [project(12, ON)], OTHER)] });
+  assert.equal(r.status, 'fail');
+  assert.deepEqual(r.refused, [`${OTHER}#5`]);
+  assert.equal(decide({ ...PR, issues: [issue(5, 'Feature', 2, [project(12, null)], OTHER)] }).status, 'pass', 'off there too, it passes');
+});
+
+test('an issue the token cannot see is never a pass: a null node, or one GitHub counts and leaves out, fails the check and says why', () => {
+  const page = (nodes, totalCount) => () => JSON.stringify({ data: { repository: { pullRequest: { closingIssuesReferences: { totalCount, nodes } } } } });
+  const nulled = readClosing({ repo: REPO, number: 7, cards: true }, page([issue(101, 'Task', 0), null], 2));
+  assert.deepEqual([nulled.issues.length, nulled.unreadable, nulled.truncated], [1, 1, false]);
+  const omitted = readClosing({ repo: REPO, number: 7, cards: true }, page([issue(101, 'Task', 0)], 2));
+  assert.deepEqual([omitted.issues.length, omitted.unreadable], [1, 1]);
+  const r = check({ ...PR, read: () => omitted });
+  assert.equal(r.status, 'fail');
+  assert.match(r.message, /token can read/);
+  assert.match(r.message, /PROJECTS_PAT/);
+});
+
+test('scope: a release or the distribution\'s own pull request, and a pull request into another branch, are not checked', () => {
   const boom = () => assert.fail('nothing is read for a pull request that is not checked');
   for (const pr of [{ headRef: 'release/platform-56.0.0' }, { headRef: 'automated/update-ai-coding-rules' }, { baseRef: 'landed/mvp' }, { baseRef: 'feature/flow' }]) {
     assert.equal(check({ ...PR, ...pr, read: boom }).status, 'skip', JSON.stringify(pr));
@@ -87,8 +105,8 @@ test('scope: an issue of another repository, which GitHub does not close, a rele
 test('a read that fails or stops short is never a pass', () => {
   assert.equal(decide({ ...PR, truncated: true, issues: [] }).status, 'fail');
   assert.throws(() => readClosing({ repo: REPO, number: 7, cards: true }, () => JSON.stringify({ data: { repository: { pullRequest: null } } })), /could not be read/);
-  const read = readClosing({ repo: REPO, number: 7, cards: true }, () => JSON.stringify({ data: { repository: { pullRequest: { closingIssuesReferences: { totalCount: 101, nodes: [issue(1, 'Task', 0)] } } } } }));
-  assert.equal(read.truncated, true);
+  const read = readClosing({ repo: REPO, number: 7, cards: true }, () => JSON.stringify({ data: { repository: { pullRequest: { closingIssuesReferences: { totalCount: 101, nodes: Array.from({ length: 100 }, (_, i) => issue(i + 1, 'Task', 0)) } } } } }));
+  assert.equal(read.truncated, true, 'a full page with more counted is a bound hit, not an unreadable issue');
   assert.throws(() => decide({ ...PR, issues: [issue(100, 'Feature', 2, [{ project: { number: 12, closed: false } }])] }), /could not be read/, 'a README that did not come back is a failed read');
   assert.match(failureAnnotation(new Error('gh api failed: HTTP 502\nmore')), /^::error title=Could not read what this pull request closes::gh api failed: HTTP 502\. /);
 });
@@ -122,7 +140,8 @@ test('the pair agrees: the closing-lines check never asks a Feature PR to close 
   assert.deepEqual([...readHeld([`${REPO}#110`], { repo: REPO, cards: true }, read({ issueType: { name: 'Sub-Feature' }, subIssuesSummary: { total: 1 }, projectItems: { nodes: [project(12, ON)] } }))], [`${REPO}#110`]);
   assert.deepEqual([...readHeld([`${REPO}#110`], { repo: REPO, cards: true }, read({ issueType: { name: 'Sub-Feature' }, subIssuesSummary: { total: 1 }, projectItems: { nodes: [project(12, null)] } }))], [], 'off: not held');
   assert.deepEqual([...readHeld([`${REPO}#110`], { repo: REPO, cards: false }, read({ issueType: { name: 'Sub-Feature' }, subIssuesSummary: { total: 1 } }))], [`${REPO}#110`], 'no token: held, as this check refuses it');
-  assert.deepEqual([...readHeld([`${OTHER}#5`], { repo: REPO, cards: true }, () => assert.fail('another repository is not read'))], []);
+  assert.deepEqual([...readHeld([`${OTHER}#5`], { repo: REPO, cards: true }, read({ issueType: { name: 'Feature' }, subIssuesSummary: { total: 2 }, projectItems: { nodes: [project(12, ON)] } }))], [`${OTHER}#5`], 'another repository is read and held too');
+  assert.throws(() => readHeld([`${OTHER}#5`], { repo: REPO, cards: true }, () => { throw new Error('gh api failed: Could not resolve to a Repository'); }), /Could not resolve/, 'one the token cannot see is a failed read, never a pass');
   const r = await deliveredCheck({ ...PR, body: '', readMerged: async () => ({ prs: [{ number: 11, body: 'Closes #110', linked: [] }], truncated: false }), readStates: async () => states, readHeld: async () => new Set([`${REPO}#110`]) });
   assert.equal(r.status, 'pass');
 });

@@ -168,12 +168,11 @@ const HELD_QUERY = (cards) => 'query($owner:String!,$name:String!,$number:Int!){
   + (cards ? ' projectItems(first:50){ nodes{ project{ number closed readme } } }' : '') + ' } } }';
 
 // The delivered issues no merge may close (see decide). Without a project token no switch is read, and every Feature or Sub-Feature with an issue beneath it is held, so the two checks never ask for opposite things.
-// Only issues of this repository are read: GitHub closes no other. A failed read throws.
-export function readHeld(keys, { repo, cards }, run = gh) {
+// An issue of another repository is read too: GitHub closes it as well. A failed read throws, an issue the token cannot see included: never a silent pass.
+export function readHeld(keys, { cards }, run = gh) {
   const held = new Set();
   for (const key of keys) {
     const [slug, number] = key.split('#');
-    if (slug.toLowerCase() !== repo.toLowerCase()) continue;
     const [owner, name] = slug.split('/');
     const issue = JSON.parse(run(['api', 'graphql', '-f', `query=${HELD_QUERY(cards)}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${number}`]))?.data?.repository?.issue;
     if (!issue) throw new Error(`the issue ${key} was not found`);
