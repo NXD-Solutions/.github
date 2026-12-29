@@ -6,6 +6,8 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { withoutExamples } from './pr-names-issue.mjs';
+import { container } from './closes-no-feature.mjs';
+import { readingOf } from './set-landed.mjs';
 
 // Head branches that are not Features: the distribution's own pull request, a release (`tools/github/github-workflow.md`, Branches), and a candidate: its work was delivered into the
 // landing branch it was cut from, not into the candidate branch, so a read of the pull requests merged into the candidate would find none and pass having read nothing.
@@ -59,9 +61,10 @@ export function leavesOf(body, repo) {
 
 const list = (keys) => keys.join(', ');
 
-// decide({ headRef, baseRef, defaultBranch, body, repo, delivered, states, truncated }) → { status: 'pass' | 'fail' | 'skip', message, missing, mismatched }.
-// `states` maps each delivered issue to OPEN, CLOSED or UNKNOWN (an issue the check's token cannot read).
-export function decide({ headRef, baseRef, defaultBranch, body, repo, delivered = new Map(), states = new Map(), truncated = false }) {
+// decide({ headRef, baseRef, defaultBranch, body, repo, delivered, states, truncated, held }) → { status: 'pass' | 'fail' | 'skip', message, missing, mismatched }.
+// `states` maps each delivered issue to OPEN, CLOSED or UNKNOWN (an issue the check's token cannot read). `held` holds the delivered issues no merge may close: a Feature or Sub-Feature with an issue beneath it
+// on a project that reads done by promises, or whose switch no project token could read (NXD-Solutions/.github#521). Such an issue is not asked for: `moveto: done` closes it, and the closes-no-feature check refuses it in the closing lines.
+export function decide({ headRef, baseRef, defaultBranch, body, repo, delivered = new Map(), states = new Map(), truncated = false, held = new Set() }) {
   const exempt = EXEMPT_HEAD_PREFIXES.find((p) => (headRef ?? '').startsWith(p));
   if (exempt === 'candidate/') return { status: 'skip', message: 'Skipped: a candidate\'s issues were delivered into its landing branch, not into the candidate branch; not read here.', missing: [], mismatched: [] };
   if (exempt) return { status: 'skip', message: `Skipped: a pull request from \`${exempt}*\` is not a Feature.`, missing: [], mismatched: [] };
@@ -78,6 +81,7 @@ export function decide({ headRef, baseRef, defaultBranch, body, repo, delivered 
     const state = states.get(key) ?? 'UNKNOWN';
     if (state === 'UNKNOWN') { unconfirmed.push(key); continue; }
     if (state !== 'OPEN') continue;
+    if (held.has(key)) continue;
     if (leaves.has(norm(key))) { if (closes.has(norm(key))) mismatched.push(key); continue; }
     if (!closes.has(norm(key))) missing.push(key);
   }
@@ -93,13 +97,15 @@ export function decide({ headRef, baseRef, defaultBranch, body, repo, delivered 
 
 // check({ ...pr, readMerged, readStates }) → decide's answer. `readMerged()` answers { prs, truncated }; `readStates(keys)` the state of each issue. A pull request that is not checked reads nothing.
 // A failed read throws, so a missing read is never taken for "nothing delivered".
-export async function check({ readMerged, readStates, ...pr }) {
+export async function check({ readMerged, readStates, readHeld = async () => new Set(), ...pr }) {
   const skipped = decide({ ...pr, delivered: new Map(), states: new Map() });
   if (skipped.status === 'skip') return skipped;
   const { prs, truncated } = await readMerged();
   const delivered = deliveredBy(prs, pr.repo);
   const states = truncated ? new Map() : await readStates([...delivered.keys()]);
-  return decide({ ...pr, delivered, states, truncated });
+  const open = [...states].filter(([, st]) => st === 'OPEN').map(([k]) => k);
+  const held = truncated ? new Set() : await readHeld(open);
+  return decide({ ...pr, delivered, states, truncated, held });
 }
 
 const MERGED_QUERY = 'query($owner:String!,$name:String!,$head:String!,$after:String){ repository(owner:$owner,name:$name){ pullRequests(baseRefName:$head, states:MERGED, first:' + PAGE_SIZE + ', orderBy:{field:CREATED_AT, direction:DESC}, after:$after){ pageInfo{ hasNextPage endCursor } nodes{ number body closingIssuesReferences(first:20){ nodes{ number repository{ nameWithOwner } } } } } } }';
@@ -109,6 +115,14 @@ const STATE_QUERY = 'query($owner:String!,$name:String!,$number:Int!){ repositor
 const gh = (args) => {
   try {
     return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    throw new Error(`gh api failed: ${String(e.stderr || e.message).trim().split('\n')[0]}`);
+  }
+};
+
+const ghWith = (args, token) => {
+  try {
+    return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GH_TOKEN: token } });
   } catch (e) {
     throw new Error(`gh api failed: ${String(e.stderr || e.message).trim().split('\n')[0]}`);
   }
@@ -150,6 +164,23 @@ export function readIssueStates(keys, run = gh) {
   return states;
 }
 
+const HELD_QUERY = (cards) => 'query($owner:String!,$name:String!,$number:Int!){ repository(owner:$owner,name:$name){ issue(number:$number){ issueType{ name } subIssuesSummary{ total }'
+  + (cards ? ' projectItems(first:50){ nodes{ project{ number closed readme } } }' : '') + ' } } }';
+
+// The delivered issues no merge may close (see decide). Without a project token no switch is read, and every Feature or Sub-Feature with an issue beneath it is held, so the two checks never ask for opposite things.
+// An issue of another repository is read too: GitHub closes it as well. A failed read throws, an issue the token cannot see included: never a silent pass.
+export function readHeld(keys, { cards }, run = gh) {
+  const held = new Set();
+  for (const key of keys) {
+    const [slug, number] = key.split('#');
+    const [owner, name] = slug.split('/');
+    const issue = JSON.parse(run(['api', 'graphql', '-f', `query=${HELD_QUERY(cards)}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${number}`]))?.data?.repository?.issue;
+    if (!issue) throw new Error(`the issue ${key} was not found`);
+    if (container(issue) && (!cards || readingOf(issue, key).on.length)) held.add(key);
+  }
+  return held;
+}
+
 export const failureAnnotation = (error) =>
   `::error title=Could not read the delivered issues::${String(error?.message ?? error).split('\n')[0]}. The check did not run to an answer; re-run it once the cause is fixed.`;
 
@@ -161,6 +192,7 @@ async function main() {
       headRef: HEAD_REF, baseRef: BASE_REF, defaultBranch: DEFAULT_BRANCH, body: PR_BODY, repo: REPO,
       readMerged: async () => readMergedTaskPrs({ repo: REPO, headRef: HEAD_REF }),
       readStates: async (keys) => readIssueStates(keys),
+      readHeld: async (keys) => readHeld(keys, { repo: REPO, cards: Boolean(process.env.PROJECT_TOKEN) }, (args) => ghWith(args, process.env.PROJECT_TOKEN || process.env.GH_TOKEN)),
     });
   } catch (e) {
     console.log(failureAnnotation(e));

@@ -157,7 +157,9 @@ export function land(refs, gql, log, err, close = () => { throw new Error('no wa
         else setCards(issue, ref, STATUS_LANDED, new Set([STATUS_LANDED, STATUS_DONE]), gql, log);
         continue;
       }
-      if (kind === 'sub-feature' && (promises ? readFromIssues(issue) : !cards && (issue.subIssuesSummary?.total ?? 0) > 0)) {
+      // By promises a Sub-Feature with any issue beneath it, open or closed and whatever its type, closes only by `moveto: done`, which reads its reviews (NXD-Solutions/.github#521): a merge never closes it.
+      // One with nothing beneath it is worked itself and closes at its own merge, as before.
+      if (kind === 'sub-feature' && (issue.subIssuesSummary?.total ?? 0) > 0 && (promises || !cards)) {
         const why = `${ref}: closes on a review confirming its Guarantees${promises ? '' : ' where its project reads done by promises'}, never on a merge alone: left open`;
         if (promises) log(why); else owe(`${why}, for the hub: no project token reached this run`);
         continue;

@@ -1,0 +1,24 @@
+name: Closes No Feature
+
+# Distributed byte for byte to every subscribed repo by NXD-Solutions/.github's Distribute Claude Config workflow, from `distributed/` there. It is not a workflow of that repo.
+# Never edit it in a subscriber: the next copy overwrites it. The check itself is in `closes-no-feature-check.yml` in NXD-Solutions/.github.
+#
+# It fails a pull request into the default branch that would close a Feature or Sub-Feature with an issue beneath it, where a project its card is on reads done by promises: GitHub closes it at the merge
+# without asking whether it is done, and only `moveto: done` closes such a Feature (NXD-Solutions/.github#521). A pull request into any other branch starts no job.
+on:
+  pull_request:
+    branches:
+      - main
+    # ready_for_review is not a default activity type; `edited` reruns the check when a closing line is taken out.
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+jobs:
+  closes-no-feature:
+    # pull-requests: read reads what GitHub will close (closingIssuesReferences); issues: read, each issue's type and what is beneath it.
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    uses: NXD-Solutions/.github/.github/workflows/closes-no-feature-check.yml@main
+    # `inherit` passes the repository's and organisation's secrets; the check reads PROJECTS_PAT, else ADD_TO_PROJECT_PAT, and no other, to read each project's switch.
+    secrets: inherit
