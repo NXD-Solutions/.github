@@ -7,7 +7,8 @@
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { PROMISES, readingOf } from './set-landed.mjs';
+import { readingOf } from './set-landed.mjs';
+import { closingRefs } from './feature-closes-delivered.mjs';
 
 // Head branches whose pull requests close no Feature by nature: the distribution's own, and a release.
 export const EXEMPT_HEAD_PREFIXES = ['automated/', 'release/'];
@@ -22,12 +23,17 @@ export const container = (issue) => FEATURE_TYPES.includes(issue?.issueType?.nam
 // `issues`: what the pull request closes, as GitHub lists it: { number, repository: { nameWithOwner }, issueType, subIssuesSummary, projectItems? }, in this repository or another: GitHub closes an issue
 // of another repository too (observed: NXD-Solutions/.github#442 closed NXD-Solutions/dna#2346 at its merge). `unreadable` counts the references GitHub counted and did not show, an issue the token cannot see:
 // never a pass. `cards` is false when no project token was given, so no switch could be read.
-export function decide({ headRef, baseRef, defaultBranch, issues = [], truncated = false, unreadable = 0, cards = true }) {
+// `named`: the issues the pull request's text names after a closing keyword (`closingRefs`). One GitHub does not list fails the check: an issue the token cannot see may be left out of both list and count,
+// and the text is the one place it still shows. A linked branch or sidebar link to such an issue shows nowhere: that residual is stated on NXD-Solutions/.github#521.
+export function decide({ headRef, baseRef, defaultBranch, issues = [], truncated = false, unreadable = 0, cards = true, named = [] }) {
   const exempt = EXEMPT_HEAD_PREFIXES.find((p) => (headRef ?? '').startsWith(p));
   if (exempt) return { status: 'skip', message: `Skipped: a pull request from \`${exempt}*\` closes no Feature.`, refused: [] };
   if (baseRef !== defaultBranch) return { status: 'skip', message: `Skipped: a pull request into \`${baseRef}\` closes nothing; GitHub closes only on a merge into \`${defaultBranch}\`.`, refused: [] };
   if (truncated) return { status: 'fail', message: `GitHub lists more than ${MAX_REFS} issues this pull request closes, and they were not read to the end, so a Feature among them could be missed.`, refused: [] };
   if (unreadable) return { status: 'fail', message: `GitHub counts ${unreadable} more ${unreadable > 1 ? 'issues' : 'issue'} this pull request closes than the check's token can read, most likely in a private repository it cannot see, so a Feature among them could be missed. Give the repository the secret PROJECTS_PAT, which reads every repository of the organisation, or take the reference out.`, refused: [] };
+  const listed = new Set(issues.map((i) => `${i.repository?.nameWithOwner}#${i.number}`.toLowerCase()));
+  const unlisted = named.filter((ref) => !listed.has(ref.toLowerCase()));
+  if (unlisted.length) return { status: 'fail', message: `This pull request names ${unlisted.join(', ')} after a closing keyword, and GitHub does not list ${unlisted.length > 1 ? 'them' : 'it'} among the issues it will close, most likely because the check's token cannot see ${unlisted.length > 1 ? 'them' : 'it'}, so whether ${unlisted.length > 1 ? 'they are Features' : 'it is a Feature'} with issues beneath could not be read. Give the repository the secret PROJECTS_PAT, or take the line out.`, refused: unlisted };
   const refused = [];
   const unread = [];
   for (const issue of issues) {
@@ -81,19 +87,19 @@ export function check({ read, ...pr }) {
   const skipped = decide({ ...pr, issues: [] });
   if (skipped.status === 'skip') return skipped;
   const { issues, truncated, unreadable = 0 } = read();
-  return decide({ ...pr, issues, truncated, unreadable });
+  return decide({ ...pr, issues, truncated, unreadable, named: closingRefs(pr.body ?? '', pr.repo) });
 }
 
 export const failureAnnotation = (error) =>
   `::error title=Could not read what this pull request closes::${String(error?.message ?? error).split('\n')[0]}. The check did not run to an answer; re-run it once the cause is fixed.`;
 
 function main() {
-  const { REPO, HEAD_REF, BASE_REF, DEFAULT_BRANCH, PR_NUMBER, PROJECT_TOKEN, GH_TOKEN } = process.env;
+  const { REPO, HEAD_REF, BASE_REF, DEFAULT_BRANCH, PR_NUMBER, PR_BODY, PROJECT_TOKEN, GH_TOKEN } = process.env;
   const cards = Boolean(PROJECT_TOKEN);
   let result;
   try {
     result = check({
-      headRef: HEAD_REF, baseRef: BASE_REF, defaultBranch: DEFAULT_BRANCH, repo: REPO, cards,
+      headRef: HEAD_REF, baseRef: BASE_REF, defaultBranch: DEFAULT_BRANCH, repo: REPO, body: PR_BODY, cards,
       read: () => readClosing({ repo: REPO, number: Number(PR_NUMBER), cards, token: cards ? PROJECT_TOKEN : GH_TOKEN }),
     });
   } catch (e) {

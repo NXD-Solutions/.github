@@ -95,6 +95,15 @@ test('an issue the token cannot see is never a pass: a null node, or one GitHub 
   assert.match(r.message, /PROJECTS_PAT/);
 });
 
+test('an issue the text names and GitHub does not list fails the check, so one left out of both list and count is never a silent pass', () => {
+  const r = check({ ...PR, body: 'Closes NXD-Solutions/dna#2915\nCloses #101', read: () => ({ issues: [issue(101, 'Task', 0)], truncated: false, unreadable: 0 }) });
+  assert.equal(r.status, 'fail');
+  assert.deepEqual(r.refused, ['NXD-Solutions/dna#2915']);
+  assert.match(r.message, /does not list it/);
+  const listed = check({ ...PR, body: 'Closes #101\n```\nCloses NXD-Solutions/dna#2915\n```', read: () => ({ issues: [issue(101, 'Task', 0)], truncated: false }) });
+  assert.equal(listed.status, 'pass', 'an example in a code fence names nothing');
+});
+
 test('scope: a release or the distribution\'s own pull request, and a pull request into another branch, are not checked', () => {
   const boom = () => assert.fail('nothing is read for a pull request that is not checked');
   for (const pr of [{ headRef: 'release/platform-56.0.0' }, { headRef: 'automated/update-ai-coding-rules' }, { baseRef: 'landed/mvp' }, { baseRef: 'feature/flow' }]) {
@@ -156,5 +165,7 @@ test('every subscriber receives the caller, which runs on pull requests into mai
   assert.doesNotMatch(caller, /: write/);
   const check = readFileSync(new URL('../.github/workflows/closes-no-feature-check.yml', import.meta.url), 'utf8');
   assert.match(check, /PROJECT_TOKEN: \$\{\{ secrets\.PROJECTS_PAT \|\| secrets\.ADD_TO_PROJECT_PAT \}\}/);
-  assert.match(check, /scripts\/set-landed\.mjs/, 'the sparse checkout holds the module it imports');
+  assert.match(check, /scripts\/set-landed\.mjs/, 'the sparse checkout holds the modules it imports');
+  for (const m of ['feature-closes-delivered', 'pr-names-issue']) assert.match(check, new RegExp(`scripts/${m}\\.mjs`));
+  assert.match(check, /PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}/);
 });
