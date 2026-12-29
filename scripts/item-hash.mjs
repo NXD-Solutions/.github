@@ -6,7 +6,17 @@
 // under a guarantee (never its `**Explanation:**`), in body order, each with its leading whitespace and list marker removed and its inner whitespace collapsed to single spaces, joined by `\n`.
 import { createHash } from 'node:crypto';
 
-export function itemHash(body) {
+//
+// A Guarantee's number (`**Guarantee 2:**`) is no part of what an approval confirms (NXD-Solutions/.github#517, NXD-Solutions/dna#2897): `itemHash` drops it, so numbering an approved item voids nothing. An approval written
+// over the lines as they stood with their numbers counts too (`hashStands`), so an item numbered before this change, or approved from a clone with the earlier script, keeps its approval.
+const unnumbered = (l) => l.replace(/^\*\*Guarantee\s+\d+\s*:\*\*/, '**Guarantee:**');
+
+export const itemHash = (body) => hashLines(body, unnumbered);
+
+// hashStands(hash, body) — an approval's hash is at the item's present lines, read with their numbers or without them.
+export const hashStands = (hash, body) => hash !== null && hash !== undefined && [itemHash(body), hashLines(body, (l) => l)].includes(hash);
+
+function hashLines(body, form) {
   let underGuarantee = false;
   const lines = String(body ?? '').replace(/\r\n?/g, '\n').split('\n')
     .map((raw) => ({ raw, l: raw.replace(/^\s*(?:(?:[-*+]|\d+[.)])\s+)?/, '') })) // ONE list marker: `-`, `*`, `+`, or a number then `.` or `)`, each followed by a space
@@ -17,6 +27,6 @@ export function itemHash(body) {
       if (!l.startsWith('**Explanation:**') && !/^\s+\S/.test(raw)) underGuarantee = false;
       return false;
     })
-    .map(({ l }) => l.replace(/\s+/g, ' ').trim());
+    .map(({ l }) => form(l.replace(/\s+/g, ' ').trim()));
   return createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 12);
 }
