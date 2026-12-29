@@ -145,10 +145,16 @@ export function land(refs, gql, log, err, close = () => { throw new Error('no wa
         if (cards) log(why); else owe(`${why}, for the hub: no project token reached this run`);
         continue;
       }
-      // An item with no Feature above it has nobody to bring its landed work to `main`, so by promises it stays open until its work is there (NXD-Solutions/dna#2882).
+      // An item with no Feature above it has nobody to bring its landed work to `main`, so by promises it stays open until its work is there (NXD-Solutions/dna#2882);
+      // its card reads Landed once its work is all merged (NXD-Solutions/.github#519), and one with work beneath it has its Status read from that work.
       if (issue.state === 'OPEN' && (promises || !cards) && !featureAbove(issue)) {
         const why = `${ref}: no Feature is above it, so it stays open until its work is on main${promises ? '' : ' where its project reads done by promises'}: left open`;
-        if (promises) log(why); else owe(`${why}, for the hub: no project token reached this run`);
+        if (!promises) { owe(`${why}, its card to be set ${STATUS_LANDED} once its work is all merged, for the hub: no project token reached this run`); continue; }
+        log(why);
+        if (readFromIssues(issue)) { changed.add(ref); continue; }
+        const waiting = stillInWork(issue, ref, pulls);
+        if (waiting.length) log(`${ref}: ${waiting.join(', ')} still open and closing it, so its work is not all merged: its card is left as it is`);
+        else setCards(issue, ref, STATUS_LANDED, new Set([STATUS_LANDED, STATUS_DONE]), gql, log);
         continue;
       }
       if (kind === 'sub-feature' && (promises ? readFromIssues(issue) : !cards && (issue.subIssuesSummary?.total ?? 0) > 0)) {
