@@ -19,7 +19,7 @@ Who builds this repository, and where a defect is reported: `CLAUDE.md`.
   PULL_REQUEST_TEMPLATE.md         # The pull request template every subscriber receives
   workflows/
     distribute-claude-config.yml   # Sends the DNA to the subscribers
-    answered-decisions.yml         # Reports answered Decision Requests to each hub
+    answered-decisions.yml         # Labels each settled answered Decision Request `answered`
     *-check.yml                    # The checks a repo's pull requests run, called from that repo
     test.yml                       # Runs this repository's own tests
 distributed/                       # The callers of those checks, copied into subscribers
